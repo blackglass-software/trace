@@ -1,0 +1,41 @@
+# Changelog
+
+All notable changes to Blackglass Trace are recorded here. Versions follow [Semantic Versioning](https://semver.org/).
+
+## 0.1.0
+
+The first release.
+
+### Viewing
+
+- Reads CMTrace-format logs, the older `$$<` format and plain text, in UTF-8, UTF-16 and ANSI.
+- Handles entries that span several lines, are cut short, or share a line with another entry.
+- Indexes files instead of loading them whole, so very large logs open quickly and show their first entries while the rest is still being read.
+- Follows logs as they are written, including an entry that is only partly on disk, and carries on when a log is truncated or replaced.
+- Status icons for information, warnings and errors, with a strip beside the scroll bar showing where the warnings and errors are.
+- Light and dark themes that follow the Windows setting.
+
+### Working with several logs
+
+- Tabs in a single window. Opening a log from Explorer adds a tab to the window that is already open, and a log that is already open is never opened twice.
+- Merged views of several logs as one timeline, with a tick box to show or hide each file.
+- Tabs can be reordered by dragging, merged by dragging one onto another with Ctrl held, and split apart again.
+
+### Finding things
+
+- A quick filter that updates in the background without taking focus from the box.
+- A filter list, where each kept filter can show or hide its matches.
+- Filters made from an entry: its component, its thread, or everything from or up to its time.
+- Switches to show or hide information, warnings and errors.
+- Find, which steps through matches without hiding the entries around them.
+
+### Installing
+
+- A per-machine MSI with no prompts, suitable for Intune and Configuration Manager, which registers the app for `.log` and `.lo_` files without taking over as the default.
+- A portable zip that needs no installation.
+- The .NET runtime is built in, so nothing else needs installing first.
+
+### Known limitations
+
+- The release files are not yet code signed. Windows may show a SmartScreen prompt for a downloaded file, and a PC with Smart App Control switched on will refuse to run it.
+- x64 only.

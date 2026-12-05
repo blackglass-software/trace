@@ -90,6 +90,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File build\build-release.ps1
 
 The installer is built with the WiX Toolset 5, which is restored automatically.
 
+## Code signing policy
+
+Releases are not yet code signed. How they are built, who can approve them and the privacy statement are in the [code signing policy](docs/code-signing-policy.md).
+
 ## Licence
+
 
 [MIT](LICENSE)
