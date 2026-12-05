@@ -38,7 +38,14 @@ These are the goals the project is being built to. None of it is released yet.
 
 ## Building from source
 
-Build instructions will be added with the first source drop.
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download).
+
+```
+dotnet build Trace.slnx
+dotnet test Trace.slnx
+```
+
+The repository currently contains the parsing and indexing library and its tests. The application itself is in progress.
 
 ## Licence
 

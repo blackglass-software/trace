@@ -1,0 +1,207 @@
+using System.Text;
+using Blackglass.Trace.Core;
+
+namespace Blackglass.Trace.Core.Tests;
+
+public sealed class LogFileTests : IDisposable
+{
+    private const string Header = "<time=\"09:15:42.123-060\" date=\"12-05-2026\" component=\"C\" context=\"\" type=\"1\" thread=\"1\" file=\"f:1\">";
+
+    private readonly string _path = Path.Combine(Path.GetTempPath(), $"blackglass-trace-test-{Guid.NewGuid():N}.log");
+
+    public void Dispose()
+    {
+        try
+        {
+            File.Delete(_path);
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    private static string Entry(string message) => $"<![LOG[{message}]LOG]!>{Header}";
+
+    private static void Append(string path, string text, Encoding? encoding = null)
+    {
+        using var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+        byte[] bytes = (encoding ?? new UTF8Encoding(false)).GetBytes(text);
+        stream.Write(bytes);
+    }
+
+    private static List<string> Messages(LogFile file) =>
+        [.. Enumerable.Range(0, file.Count).Select(i => file.GetEntry(i).Message)];
+
+    [Fact]
+    public void Reads_entries_from_a_file()
+    {
+        File.WriteAllText(_path, Entry("one") + "\r\n" + Entry("two\r\nlines") + "\r\nplain\r\n");
+
+        using LogFile file = LogFile.Open(_path);
+
+        Assert.Equal(["one", "two\r\nlines", "plain"], Messages(file));
+        Assert.Equal(LogEntryFormat.CmTrace, file.GetEntry(0).Format);
+        Assert.Equal(LogEntryFormat.Plain, file.GetEntry(2).Format);
+        Assert.Equal(Entry("one"), file.GetText(0));
+    }
+
+    [Fact]
+    public void An_empty_file_has_no_entries_and_picks_up_content_later()
+    {
+        File.WriteAllBytes(_path, []);
+        using LogFile file = LogFile.Open(_path);
+        Assert.Equal(0, file.Count);
+        Assert.Null(file.Encoding);
+        Assert.False(file.Refresh());
+
+        Append(_path, Entry("hello") + "\r\n");
+
+        Assert.True(file.Refresh());
+        Assert.Equal(["hello"], Messages(file));
+    }
+
+    [Theory]
+    [InlineData("utf-8", true)]
+    [InlineData("utf-8", false)]
+    [InlineData("utf-16", true)]
+    [InlineData("utf-16", false)]
+    [InlineData("utf-16BE", true)]
+    [InlineData("utf-16BE", false)]
+    public void Detects_the_encoding_with_or_without_a_byte_order_mark(string name, bool withBom)
+    {
+        Encoding encoding = name switch
+        {
+            "utf-8" => new UTF8Encoding(withBom),
+            "utf-16" => new UnicodeEncoding(bigEndian: false, byteOrderMark: withBom),
+            _ => new UnicodeEncoding(bigEndian: true, byteOrderMark: withBom),
+        };
+        string text = Entry("café ✓") + "\r\n" + Entry("second") + "\r\nplain ü\r\n";
+        File.WriteAllBytes(_path, [.. encoding.GetPreamble(), .. encoding.GetBytes(text)]);
+
+        using LogFile file = LogFile.Open(_path);
+
+        Assert.Equal(["café ✓", "second", "plain ü"], Messages(file));
+    }
+
+    [Fact]
+    public void Text_that_is_not_valid_utf8_falls_back_to_the_ansi_code_page()
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        Encoding windows1252 = Encoding.GetEncoding(1252);
+        string text = Entry("café naïve") + "\r\n" + Entry("plain ascii") + "\r\n";
+        File.WriteAllBytes(_path, windows1252.GetBytes(text));
+
+        using LogFile file = LogFile.Open(_path, ansiFallback: windows1252);
+
+        Assert.Equal(["café naïve", "plain ascii"], Messages(file));
+    }
+
+    [Fact]
+    public void Picks_up_entries_appended_after_opening()
+    {
+        File.WriteAllText(_path, Entry("one") + "\r\n");
+        using LogFile file = LogFile.Open(_path);
+        Assert.Equal(1, file.Count);
+
+        Append(_path, Entry("two") + "\r\n" + Entry("three") + "\r\n");
+
+        Assert.True(file.Refresh());
+        Assert.Equal(["one", "two", "three"], Messages(file));
+        Assert.False(file.Refresh());
+    }
+
+    [Fact]
+    public void An_entry_written_in_two_parts_is_shown_partially_then_completed_without_duplication()
+    {
+        File.WriteAllText(_path, Entry("one") + "\r\n<![LOG[half wri");
+        using LogFile file = LogFile.Open(_path);
+
+        Assert.Equal(2, file.Count);
+        Assert.Equal("half wri", file.GetEntry(1).Message);
+        Assert.True(file.GetEntry(1).IsMalformed);
+
+        Append(_path, "tten now]LOG]!>" + Header + "\r\n" + Entry("three") + "\r\n");
+
+        Assert.True(file.Refresh());
+        Assert.Equal(["one", "half written now", "three"], Messages(file));
+        Assert.False(file.GetEntry(1).IsMalformed);
+    }
+
+    [Fact]
+    public void A_truncated_file_is_read_again_from_the_start()
+    {
+        File.WriteAllText(_path, Entry("old one") + "\r\n" + Entry("old two") + "\r\n");
+        using LogFile file = LogFile.Open(_path);
+        int generation = file.Generation;
+
+        using (var stream = new FileStream(_path, FileMode.Truncate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+        {
+            stream.Write(Encoding.UTF8.GetBytes(Entry("new") + "\r\n"));
+        }
+
+        Assert.True(file.Refresh());
+        Assert.Equal(["new"], Messages(file));
+        Assert.NotEqual(generation, file.Generation);
+    }
+
+    [Fact]
+    public void Does_not_lock_the_file_against_writers_renames_or_deletion()
+    {
+        File.WriteAllText(_path, Entry("one") + "\r\n");
+        using LogFile file = LogFile.Open(_path);
+
+        Append(_path, Entry("two") + "\r\n");
+        string renamed = _path + ".old";
+        File.Move(_path, renamed);
+        try
+        {
+            Assert.True(file.Refresh());
+            Assert.Equal(["one", "two"], Messages(file));
+        }
+        finally
+        {
+            File.Delete(renamed);
+        }
+    }
+
+    [Fact]
+    public void Indexes_a_large_file_correctly_across_internal_buffer_boundaries()
+    {
+        const int EntryCount = 60_000;
+        using (var writer = new StreamWriter(_path, append: false, new UTF8Encoding(false)))
+        {
+            for (int i = 0; i < EntryCount; i++)
+            {
+                // Vary the length and include multi-line entries so boundaries fall everywhere.
+                string message = i % 7 == 0
+                    ? $"entry {i}\r\n{new string('x', i % 211)}\r\nend {i}"
+                    : $"entry {i} {new string('y', i % 97)}";
+                writer.Write(Entry(message));
+                writer.Write("\r\n");
+            }
+        }
+
+        Assert.True(new FileInfo(_path).Length > 8 * 1024 * 1024);
+
+        using LogFile file = LogFile.Open(_path);
+
+        Assert.Equal(EntryCount, file.Count);
+        foreach (int i in new[] { 0, 1, 6, 7, 4_999, 5_000, 29_999, 30_002, EntryCount - 2, EntryCount - 1 })
+        {
+            Assert.StartsWith($"entry {i}", file.GetEntry(i).Message);
+            Assert.False(file.GetEntry(i).IsMalformed);
+        }
+
+        Assert.EndsWith("end 59997", file.GetEntry(59_997).Message);
+    }
+
+    [Fact]
+    public void Asking_for_an_entry_that_does_not_exist_throws()
+    {
+        File.WriteAllText(_path, Entry("one") + "\r\n");
+        using LogFile file = LogFile.Open(_path);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => file.GetEntry(1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => file.GetEntry(-1));
+    }
+}

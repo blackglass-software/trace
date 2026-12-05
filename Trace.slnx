@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Blackglass.Trace.Core/Blackglass.Trace.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Blackglass.Trace.Core.Tests/Blackglass.Trace.Core.Tests.csproj" />
+  </Folder>
+</Solution>
