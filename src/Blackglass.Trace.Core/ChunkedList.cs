@@ -4,7 +4,7 @@ namespace Blackglass.Trace.Core;
 /// An append-only list that grows in fixed-size blocks, so adding tens of millions of items
 /// never copies what is already there. One thread may append while others read.
 /// </summary>
-internal sealed class ChunkedList<T>
+public sealed class ChunkedList<T>
     where T : struct
 {
     private const int Shift = 16;

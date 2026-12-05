@@ -1,0 +1,108 @@
+<Window x:Class="Blackglass.Trace.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Blackglass Trace"
+        Width="1100" Height="700" MinWidth="480" MinHeight="300"
+        Background="{DynamicResource Bg}"
+        Foreground="{DynamicResource Text}"
+        FontFamily="Segoe UI" FontSize="12"
+        TextOptions.TextFormattingMode="Display"
+        UseLayoutRounding="True"
+        AllowDrop="True">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" MinHeight="60" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition x:Name="DetailsRow" Height="150" MinHeight="40" />
+        </Grid.RowDefinitions>
+
+        <!-- Toolbar -->
+        <Border Grid.Row="0" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1">
+            <Grid Margin="6,5">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="280" />
+                </Grid.ColumnDefinitions>
+
+                <Button x:Name="OpenButton" Grid.Column="0" Style="{StaticResource FlatButton}" Content="Open..." Click="OnOpenClick" ToolTip="Open a log file (Ctrl+O)" />
+                <Button x:Name="RecentButton" Grid.Column="1" Style="{StaticResource FlatButton}" Content="Recent" Margin="4,0,0,0" Click="OnRecentClick" />
+                <Popup x:Name="RecentPopup" PlacementTarget="{Binding ElementName=RecentButton}" Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
+                    <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="3" Padding="3" MinWidth="260" MaxWidth="640" Margin="0,2,0,0">
+                        <ItemsControl x:Name="RecentPopupList" />
+                    </Border>
+                </Popup>
+
+                <TextBlock x:Name="StatusText" Grid.Column="3" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource TextDim}" />
+
+                <Grid Grid.Column="4">
+                    <TextBox x:Name="FilterBox" Height="24" AutomationProperties.Name="Filter" TextChanged="OnFilterTextChanged" PreviewKeyDown="OnFilterKeyDown" ToolTip="Show only entries containing this text (Ctrl+F)" />
+                    <TextBlock x:Name="FilterHint" Text="Filter" Margin="7,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TextDim}" IsHitTestVisible="False" />
+                </Grid>
+            </Grid>
+        </Border>
+
+        <!-- Log grid -->
+        <ListView x:Name="List" Grid.Row="1" AutomationProperties.Name="Log entries" SelectionMode="Extended" SelectionChanged="OnSelectionChanged" PreviewKeyDown="OnListKeyDown">
+            <ListView.View>
+                <GridView x:Name="Columns" AllowsColumnReorder="False">
+                    <GridViewColumn x:Name="TextColumn" Header="Log text" Width="640">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Text, Mode=OneTime}" Style="{StaticResource CellText}" />
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                    <GridViewColumn x:Name="ComponentColumn" Header="Component" Width="170">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Component, Mode=OneTime}" Style="{StaticResource CellText}" />
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                    <GridViewColumn x:Name="TimeColumn" Header="Date/time" Width="160">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Time, Mode=OneTime}" Style="{StaticResource CellText}" />
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                    <GridViewColumn x:Name="ThreadColumn" Header="Thread" Width="70">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Thread, Mode=OneTime}" Style="{StaticResource CellText}" />
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                </GridView>
+            </ListView.View>
+        </ListView>
+
+        <GridSplitter Grid.Row="2" Height="5" HorizontalAlignment="Stretch" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,1" ResizeBehavior="PreviousAndNext" />
+
+        <!-- Details of the selected entry -->
+        <Grid Grid.Row="3" Background="{DynamicResource Surface}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <TextBlock x:Name="DetailsMeta" Grid.Row="0" Margin="8,5,8,4" Foreground="{DynamicResource TextDim}" TextTrimming="CharacterEllipsis" />
+            <TextBox x:Name="DetailsText" Grid.Row="1" AutomationProperties.Name="Selected entry" Margin="6,0,6,6" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True"
+                     VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" FontFamily="Cascadia Mono, Consolas" />
+        </Grid>
+
+        <!-- Shown when no log is open -->
+        <Border x:Name="EmptyState" Grid.Row="1" Grid.RowSpan="3" Background="{DynamicResource Bg}">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="560">
+                <TextBlock Text="Blackglass Trace" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                <TextBlock x:Name="EmptyMessage" Text="Open a log file, or drop one here." Margin="0,6,0,14" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" Foreground="{DynamicResource TextDim}" />
+                <Button Style="{StaticResource FlatButton}" Content="Open..." HorizontalAlignment="Center" Click="OnOpenClick" />
+                <TextBlock x:Name="EmptyRecentHeading" Text="Recent" Margin="8,22,0,4" Foreground="{DynamicResource TextDim}" />
+                <ItemsControl x:Name="EmptyRecentList" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

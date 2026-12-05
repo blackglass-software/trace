@@ -45,7 +45,13 @@ dotnet build Trace.slnx
 dotnet test Trace.slnx
 ```
 
-The repository currently contains the parsing and indexing library and its tests. The application itself is in progress.
+To run the app from source:
+
+```
+dotnet run --project src/Blackglass.Trace -- "C:path	oile.log"
+```
+
+The app is at an early stage: it opens and follows a log, filters, and has light and dark themes. Installers and releases are still to come.
 
 ## Licence
 

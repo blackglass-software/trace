@@ -228,6 +228,97 @@ public sealed class LogFile : IDisposable
         }
     }
 
+    /// <summary>
+    /// The number of entries that are complete and will not change. Entries from here up to
+    /// <see cref="Count"/> are an unfinished last line or entry and may still be rewritten.
+    /// </summary>
+    public int StableCount => _committed.Count;
+
+    /// <summary>
+    /// Finds the entries in the range whose message or component contains <paramref name="text"/>,
+    /// ignoring case, and reports the index of each one in order.
+    /// </summary>
+    public void FindMatches(string text, int start, int end, Action<int> onMatch)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(onMatch);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        end = Math.Min(end, Count);
+        LogTextDecoder? decoder = Volatile.Read(ref _decoder);
+        if (decoder is null || start >= end)
+        {
+            return;
+        }
+
+        if (text.Length == 0)
+        {
+            for (int i = start; i < end; i++)
+            {
+                onMatch(i);
+            }
+
+            return;
+        }
+
+        var matcher = new EntryMatcher(text, decoder);
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(4 * 1024 * 1024);
+        long bufferStart = 0;
+        int bufferLength = 0;
+        try
+        {
+            for (int i = start; i < end; i++)
+            {
+                EntryPosition position;
+                try
+                {
+                    position = GetPosition(i);
+                }
+                catch (ArgumentOutOfRangeException)
+                {
+                    // The file was truncated while it was being searched.
+                    return;
+                }
+
+                if (position.Offset < bufferStart || position.Offset + position.Length > bufferStart + bufferLength)
+                {
+                    if (position.Length > buffer.Length)
+                    {
+                        ArrayPool<byte>.Shared.Return(buffer);
+                        buffer = ArrayPool<byte>.Shared.Rent(position.Length);
+                    }
+
+                    bufferStart = position.Offset;
+                    bufferLength = 0;
+                    while (bufferLength < buffer.Length)
+                    {
+                        int read = RandomAccess.Read(_handle, buffer.AsSpan(bufferLength), bufferStart + bufferLength);
+                        if (read == 0)
+                        {
+                            break;
+                        }
+
+                        bufferLength += read;
+                    }
+
+                    if (bufferLength < position.Length)
+                    {
+                        return;
+                    }
+                }
+
+                if (matcher.IsMatch(buffer.AsSpan((int)(position.Offset - bufferStart), position.Length)))
+                {
+                    onMatch(i);
+                }
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
     public void Dispose()
     {
         if (!_disposed)

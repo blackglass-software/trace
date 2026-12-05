@@ -205,3 +205,55 @@ public sealed class LogFileTests : IDisposable
         Assert.Throws<ArgumentOutOfRangeException>(() => file.GetEntry(-1));
     }
 }
+
+public sealed class LogFileSearchTests : IDisposable
+{
+    private const string Header = "<time=\"09:15:42.123-060\" date=\"12-05-2026\" component=\"PolicyAgent\" context=\"\" type=\"1\" thread=\"1\" file=\"f:1\">";
+
+    private readonly string _path = Path.Combine(Path.GetTempPath(), $"blackglass-trace-test-{Guid.NewGuid():N}.log");
+
+    public void Dispose() => File.Delete(_path);
+
+    private List<int> Find(string text, Encoding? encoding = null)
+    {
+        encoding ??= new UTF8Encoding(false);
+        string content =
+            $"<![LOG[Download started for package ABC]LOG]!>{Header}\r\n" +
+            $"<![LOG[Failed to resolve\r\nserver name (Error 0x80072EE7)]LOG]!>{Header}\r\n" +
+            "plain line mentioning thread and type\r\n" +
+            $"<![LOG[Café résumé uploaded]LOG]!>{Header}\r\n" +
+            "Legacy style message $$<SMS_EXECUTIVE><01-02-2026 03:04:05.006+000><thread=12 (0xC)>\r\n";
+        File.WriteAllBytes(_path, [.. encoding.GetPreamble(), .. encoding.GetBytes(content)]);
+        using LogFile file = LogFile.Open(_path);
+        var matches = new List<int>();
+        file.FindMatches(text, 0, file.Count, matches.Add);
+        return matches;
+    }
+
+    [Theory]
+    [InlineData("download", new[] { 0 })]
+    [InlineData("DOWNLOAD STARTED", new[] { 0 })]
+    [InlineData("0x80072ee7", new[] { 1 })]
+    [InlineData("server name", new[] { 1 })]
+    [InlineData("policyagent", new[] { 0, 1, 3 })]
+    [InlineData("sms_exec", new[] { 4 })]
+    [InlineData("rÉsumÉ", new[] { 3 })]
+    [InlineData("nothing like this", new int[0])]
+    [InlineData("", new[] { 0, 1, 2, 3, 4 })]
+    public void Finds_text_in_messages_and_components_ignoring_case(string text, int[] expected)
+    {
+        Assert.Equal(expected, Find(text));
+        Assert.Equal(expected, Find(text, new UnicodeEncoding(false, true)));
+    }
+
+    [Theory]
+    [InlineData("thread")]
+    [InlineData("type")]
+    [InlineData("09:15")]
+    [InlineData("LOG")]
+    public void Does_not_match_on_the_hidden_structure_of_an_entry(string text)
+    {
+        Assert.DoesNotContain(0, Find(text));
+        Assert.DoesNotContain(1, Find(text));
+    }
+}

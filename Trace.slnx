@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Blackglass.Trace.Core/Blackglass.Trace.Core.csproj" />
+    <Project Path="src/Blackglass.Trace/Blackglass.Trace.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Blackglass.Trace.Core.Tests/Blackglass.Trace.Core.Tests.csproj" />
