@@ -57,7 +57,8 @@ internal sealed class SingleInstance : IDisposable
             using var writer = new StreamWriter(client, new UTF8Encoding(false));
             foreach (string path in paths)
             {
-                writer.WriteLine(path);
+                // A relative path means something different to the window that is already open.
+                writer.WriteLine(FullPath(path));
             }
 
             writer.Flush();
@@ -69,6 +70,18 @@ internal sealed class SingleInstance : IDisposable
         }
 
         return null;
+    }
+
+    private static string FullPath(string path)
+    {
+        try
+        {
+            return Path.GetFullPath(path);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException)
+        {
+            return path;
+        }
     }
 
     /// <summary>Starts listening for files handed over by later launches.</summary>

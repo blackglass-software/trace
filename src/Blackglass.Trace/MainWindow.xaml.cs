@@ -17,6 +17,9 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _filterTimer;
     private LogTabView? _active;
     private bool _loadingFilterText;
+    private LogTabView? _dragTab;
+    private Point _dragStart;
+    private bool _dragging;
 
     internal MainWindow(Settings settings, IReadOnlyList<string> pathsToOpen)
     {
@@ -33,6 +36,17 @@ public partial class MainWindow : Window
             {
                 _active.QuickFilter = FilterBox.Text;
                 ApplyFilter(_active);
+            }
+        };
+
+        // Escape closes whichever menu is open.
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape && (MenuPopup.IsOpen || RecentPopup.IsOpen))
+            {
+                MenuPopup.IsOpen = false;
+                RecentPopup.IsOpen = false;
+                e.Handled = true;
             }
         };
 
@@ -57,6 +71,8 @@ public partial class MainWindow : Window
         InputBindings.Add(new KeyBinding(new RelayCommand(() => FocusBox(FilterBox)), Key.E, ModifierKeys.Control));
         InputBindings.Add(new KeyBinding(new RelayCommand(() => _ = FindAsync(forward: true)), Key.F3, ModifierKeys.None));
         InputBindings.Add(new KeyBinding(new RelayCommand(() => _ = FindAsync(forward: false)), Key.F3, ModifierKeys.Shift));
+        InputBindings.Add(new KeyBinding(new RelayCommand(() => MoveTab(_active, -1)), Key.PageUp, ModifierKeys.Control | ModifierKeys.Shift));
+        InputBindings.Add(new KeyBinding(new RelayCommand(() => MoveTab(_active, 1)), Key.PageDown, ModifierKeys.Control | ModifierKeys.Shift));
         InputBindings.Add(new KeyBinding(new RelayCommand(() => CloseTab(_active)), Key.W, ModifierKeys.Control));
         InputBindings.Add(new KeyBinding(new RelayCommand(() => CycleTab(1)), Key.Tab, ModifierKeys.Control));
         InputBindings.Add(new KeyBinding(new RelayCommand(() => CycleTab(-1)), Key.Tab, ModifierKeys.Control | ModifierKeys.Shift));
@@ -73,6 +89,7 @@ public partial class MainWindow : Window
         }
 
         Activate();
+        NativeMethods.BringToFront(this);
         OpenFiles(paths, merge: false);
     }
 
@@ -268,10 +285,17 @@ public partial class MainWindow : Window
             }
 
             AutomationProperties.SetName(header, tab.Title);
-            header.MouseLeftButtonDown += (_, _) =>
+            header.MouseLeftButtonDown += (_, e) =>
             {
                 _active = tab;
                 ShowActiveTab();
+                _dragTab = tab;
+                _dragStart = e.GetPosition(TabStrip);
+            };
+            header.MouseRightButtonUp += (_, e) =>
+            {
+                ShowTabMenu(tab);
+                e.Handled = true;
             };
             header.MouseDown += (_, e) =>
             {
@@ -281,6 +305,149 @@ public partial class MainWindow : Window
                 }
             };
             TabStrip.Children.Add(header);
+            if (active)
+            {
+                _ = Dispatcher.BeginInvoke(header.BringIntoView, DispatcherPriority.Loaded);
+            }
+        }
+    }
+
+    private void ShowTabMenu(LogTabView tab)
+    {
+        var items = new List<(string, Action)>();
+        foreach (LogTabView other in _tabs.Where(t => !ReferenceEquals(t, tab)))
+        {
+            items.Add(($"Merge into {other.Title}", () => MergeTabs(tab, other)));
+        }
+
+        items.Add(("Close", () => CloseTab(tab)));
+        if (_tabs.Count > 1)
+        {
+            items.Add(("Close other tabs", () =>
+            {
+                foreach (LogTabView other in _tabs.Where(t => !ReferenceEquals(t, tab)).ToList())
+                {
+                    CloseTab(other);
+                }
+            }));
+        }
+
+        ShowMenu(items);
+    }
+
+    /// <summary>Shows a small menu at the pointer.</summary>
+    private void ShowMenu(List<(string Text, Action Run)> items)
+    {
+        MenuList.Items.Clear();
+        foreach ((string text, Action run) in items)
+        {
+            var button = new Button
+            {
+                Style = (Style)FindResource("ListButton"),
+                Content = new TextBlock { Text = text, TextTrimming = TextTrimming.CharacterEllipsis },
+            };
+            AutomationProperties.SetName(button, text);
+            button.Click += (_, _) =>
+            {
+                MenuPopup.IsOpen = false;
+                run();
+            };
+            MenuList.Items.Add(button);
+        }
+
+        MenuPopup.IsOpen = true;
+    }
+
+    /// <summary>Moves every file of one tab into another, giving a single view merged by time.</summary>
+    private void MergeTabs(LogTabView from, LogTabView into)
+    {
+        foreach (string path in from.Sources.Select(s => s.Path).ToList())
+        {
+            into.AddFile(path);
+        }
+
+        _active = into;
+        CloseTab(from);
+    }
+
+    private void MoveTab(LogTabView? tab, int step)
+    {
+        if (tab is null)
+        {
+            return;
+        }
+
+        int index = _tabs.IndexOf(tab);
+        int target = index + step;
+        if (index >= 0 && target >= 0 && target < _tabs.Count)
+        {
+            _tabs.RemoveAt(index);
+            _tabs.Insert(target, tab);
+            RebuildTabStrip();
+            TabStrip.UpdateLayout();
+        }
+    }
+
+    /// <summary>Dragging a tab along the strip moves it past its neighbours.</summary>
+    private void OnTabStripMouseMove(object sender, MouseEventArgs e)
+    {
+        if (_dragTab is null || e.LeftButton != MouseButtonState.Pressed)
+        {
+            _dragTab = null;
+            return;
+        }
+
+        double x = e.GetPosition(TabStrip).X;
+        if (!_dragging)
+        {
+            if (Math.Abs(x - _dragStart.X) < 6)
+            {
+                return;
+            }
+
+            _dragging = true;
+            TabStrip.CaptureMouse();
+        }
+
+        int index = _tabs.IndexOf(_dragTab);
+        if (index < 0 || TabStrip.Children.Count != _tabs.Count)
+        {
+            return;
+        }
+
+        // Swap only once the pointer passes the middle of a neighbour, so tabs of different
+        // widths do not flicker back and forth.
+        if (index > 0 && x < Middle(index - 1))
+        {
+            MoveTab(_dragTab, -1);
+        }
+        else if (index < _tabs.Count - 1 && x > Middle(index + 1))
+        {
+            MoveTab(_dragTab, 1);
+        }
+
+        double Middle(int i)
+        {
+            var child = (FrameworkElement)TabStrip.Children[i];
+            return child.TranslatePoint(default, TabStrip).X + (child.ActualWidth / 2);
+        }
+    }
+
+    private void OnTabStripMouseUp(object sender, MouseButtonEventArgs e) => EndTabDrag();
+
+    private void OnTabStripLostCapture(object sender, MouseEventArgs e)
+    {
+        _dragging = false;
+        _dragTab = null;
+    }
+
+    private void EndTabDrag()
+    {
+        _dragTab = null;
+        if (_dragging)
+        {
+            _dragging = false;
+            TabStrip.ReleaseMouseCapture();
         }
     }
 
@@ -321,7 +488,21 @@ public partial class MainWindow : Window
                 }
             };
 
-            FileList.Children.Add(ListRow(box, name, close, source.Error is null ? source.Path : $"{source.Path}\n{source.Error}"));
+            Grid row = ListRow(box, name, close, source.Error is null ? source.Path : $"{source.Path}\n{source.Error}");
+            if (tab.Sources.Count > 1)
+            {
+                row.MouseRightButtonUp += (_, e) =>
+                {
+                    ShowMenu([("Open in its own tab", () =>
+                    {
+                        tab.RemoveFile(source);
+                        OpenFiles([source.Path], merge: false);
+                    })]);
+                    e.Handled = true;
+                };
+            }
+
+            FileList.Children.Add(row);
         }
     }
 

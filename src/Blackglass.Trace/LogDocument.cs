@@ -14,7 +14,8 @@ internal sealed class LogSource(int id, string path)
 
     public string Path { get; } = path;
 
-    public string Name { get; } = System.IO.Path.GetFileName(path);
+    /// <summary>The file name, in the capitals it has on disk once the file has been opened.</summary>
+    public string Name { get; set; } = System.IO.Path.GetFileName(path);
 
     /// <summary>Whether the file's entries are included in the tab's view.</summary>
     public bool Visible
@@ -85,6 +86,12 @@ internal sealed class ViewMap
     /// <summary>For a merged view: the source and entry of each row, packed together.</summary>
     public ChunkedList<long>? Order { get; init; }
 
+    /// <summary>How many rows of <see cref="Order"/> this view uses. The list itself keeps growing.</summary>
+    public int OrderCount { get; init; }
+
+    /// <summary>For a merged view: entries still being written, shown after the merged rows.</summary>
+    public long[] OrderTail { get; init; } = [];
+
     public int Count { get; init; }
 
     public static long Pack(int source, int entry) => ((long)source << 32) | (uint)entry;
@@ -93,7 +100,7 @@ internal sealed class ViewMap
     {
         if (Order is not null)
         {
-            long packed = Order[viewIndex];
+            long packed = viewIndex < OrderCount ? Order[viewIndex] : OrderTail[viewIndex - OrderCount];
             return (Sources[(int)(packed >> 32)], (int)(packed & 0xFFFFFFFF));
         }
 
@@ -118,7 +125,7 @@ internal sealed class ViewMap
             }
 
             long packed = Pack(sourceIndex, entry);
-            for (int i = 0; i < Count; i++)
+            for (int i = 0; i < OrderCount; i++)
             {
                 if (Order[i] == packed)
                 {
@@ -126,7 +133,8 @@ internal sealed class ViewMap
                 }
             }
 
-            return -1;
+            int tailIndex = Array.IndexOf(OrderTail, packed);
+            return tailIndex < 0 ? -1 : OrderCount + tailIndex;
         }
 
         if (Single < 0 || !ReferenceEquals(Sources[Single], source))
@@ -394,6 +402,7 @@ internal sealed class LogDocument : IDisposable
             {
                 source.File = LogFile.Open(source.Path);
                 source.Generation = source.File.Generation;
+                source.Name = NameOnDisk(source.Path) ?? source.Name;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or System.Security.SecurityException)
             {
@@ -452,6 +461,21 @@ internal sealed class LogDocument : IDisposable
         }
 
         return more;
+    }
+
+    /// <summary>A path typed or passed in lower case still shows the name as it is on disk.</summary>
+    private static string? NameOnDisk(string path)
+    {
+        try
+        {
+            string? folder = Path.GetDirectoryName(path);
+            string[] found = folder is null ? [] : Directory.GetFiles(folder, Path.GetFileName(path));
+            return found.Length == 1 ? Path.GetFileName(found[0]) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
     }
 
     private ViewSnapshot BuildView()
@@ -541,7 +565,44 @@ internal sealed class LogDocument : IDisposable
                 scanning |= source.Times.Count < source.File!.StableCount || (filtered && source.ScannedTo < source.File.StableCount);
             }
 
-            map = new ViewMap { Id = _mapId, Sources = sources, Order = _order, Count = _order!.Count };
+            // An entry that is still being written has no settled place in time yet, so it is
+            // shown at the end until it is complete.
+            var tail = new List<long>();
+            foreach (int i in visible)
+            {
+                LogSource source = sources[i];
+                LogFile file = source.File!;
+                int stable = file.StableCount;
+                int count = file.Count;
+                if (count <= stable || source.Times.Count < stable || (filtered && source.ScannedTo < stable))
+                {
+                    continue;
+                }
+
+                if (filtered)
+                {
+                    file.FindMatches(_filter, stable, count, entry => tail.Add(ViewMap.Pack(i, entry)));
+                }
+                else
+                {
+                    for (int entry = stable; entry < count; entry++)
+                    {
+                        tail.Add(ViewMap.Pack(i, entry));
+                    }
+                }
+            }
+
+            provisional = tail.Count > 0;
+            int orderCount = _order!.Count;
+            map = new ViewMap
+            {
+                Id = _mapId,
+                Sources = sources,
+                Order = _order,
+                OrderCount = orderCount,
+                OrderTail = [.. tail],
+                Count = orderCount + tail.Count,
+            };
         }
 
         return new ViewSnapshot(map, total, filtered, scanning, provisional, structured, BuildStrip(map));
@@ -667,7 +728,8 @@ internal sealed class LogDocument : IDisposable
             ReferenceEquals(last.Strip, view.Strip) &&
             last.Sources.SequenceEqual(view.Sources) &&
             last.Sources.Select(s => s.Error).SequenceEqual(view.Sources.Select(s => s.Error)) &&
-            last.Map.Tail.AsSpan().SequenceEqual(view.Map.Tail);
+            last.Map.Tail.AsSpan().SequenceEqual(view.Map.Tail) &&
+            last.Map.OrderTail.AsSpan().SequenceEqual(view.Map.OrderTail);
 
         if (!same)
         {

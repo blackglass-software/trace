@@ -29,6 +29,11 @@
                 </Grid.ColumnDefinitions>
                 <Button x:Name="OpenButton" Grid.Column="0" Style="{StaticResource FlatButton}" Content="Open..." Click="OnOpenClick" ToolTip="Open log files (Ctrl+O)" />
                 <Button x:Name="RecentButton" Grid.Column="1" Style="{StaticResource FlatButton}" Content="Recent" Margin="4,0,0,0" Click="OnRecentClick" />
+                <Popup x:Name="MenuPopup" Placement="MousePoint" StaysOpen="False" AllowsTransparency="True">
+                    <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="3" Padding="3" MinWidth="180" MaxWidth="480">
+                        <ItemsControl x:Name="MenuList" />
+                    </Border>
+                </Popup>
                 <Popup x:Name="RecentPopup" PlacementTarget="{Binding ElementName=RecentButton}" Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
                     <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="3" Padding="3" MinWidth="260" MaxWidth="640" Margin="0,2,0,0">
                         <ItemsControl x:Name="RecentPopupList" />
@@ -57,7 +62,7 @@
                 </Grid.RowDefinitions>
                 <Border Grid.Row="0" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1">
                     <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
-                        <StackPanel x:Name="TabStrip" Orientation="Horizontal" />
+                        <StackPanel x:Name="TabStrip" Orientation="Horizontal" Background="Transparent" MouseMove="OnTabStripMouseMove" MouseLeftButtonUp="OnTabStripMouseUp" LostMouseCapture="OnTabStripLostCapture" />
                     </ScrollViewer>
                 </Border>
                 <Grid x:Name="ViewHost" Grid.Row="1" />
