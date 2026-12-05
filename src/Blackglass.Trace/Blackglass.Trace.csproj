@@ -7,6 +7,7 @@
     <AssemblyName>BlackglassTrace</AssemblyName>
     <RootNamespace>Blackglass.Trace</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <Description>A fast, modern log viewer for CMTrace-format logs.</Description>
   </PropertyGroup>
 

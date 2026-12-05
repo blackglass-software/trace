@@ -1,0 +1,14 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+
+  <PropertyGroup>
+    <OutputName>BlackglassTrace-$(VersionPrefix)-x64</OutputName>
+    <OutputType>Package</OutputType>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <!-- The folder holding the published application. build\build-release.ps1 fills it. -->
+    <PublishDir Condition="'$(PublishDir)' == ''">$(MSBuildThisFileDirectory)..\artifacts\publish\win-x64\</PublishDir>
+    <DefineConstants>ProductVersion=$(VersionPrefix);PublishDir=$(PublishDir)</DefineConstants>
+    <!-- The consistency checks need administrator rights, which the build server has and a desk may not. -->
+    <SuppressValidation Condition="'$(GITHUB_ACTIONS)' != 'true'">true</SuppressValidation>
+  </PropertyGroup>
+
+</Project>

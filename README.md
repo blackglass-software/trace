@@ -2,39 +2,75 @@
 
 A fast, modern log viewer for Windows, built for the people who read CMTrace-format logs all day: Configuration Manager, Intune Management Extension, PSAppDeployToolkit, and anything else that writes the same format.
 
-> **Status: early development.** There is no release yet. The first release will be announced here.
+> **Status: pre-release.** The app works and is tested, but there is no published release yet and the builds are not yet code signed.
 
-## Why another log viewer
+## What it does
 
-The existing viewers do the job, but each has rough edges that add up over a working day. Blackglass Trace is being built to fix them:
-
-- **Dark mode that is a first-class citizen**, alongside a light theme, following the Windows setting by default.
-- **Filtering that never gets in your way.** Type freely; results update in the background without stealing focus or blocking the UI.
-- **Settings that cannot break the app.** A damaged or outdated settings file falls back to defaults instead of preventing launch.
-- **A recent-files list that is actually useful**, with pinning and search.
-- **Enormous logs handled properly.** Files are indexed, not loaded whole, so a multi-gigabyte log opens quickly and scrolls smoothly.
-- **Live tailing** of logs that are still being written, including across log rollover.
-
-## Design principles
-
-These are the goals the project is being built to. None of it is released yet.
-
-- **Rock-solid parsing.** Malformed, truncated, multi-line and mixed-encoding entries are expected, not exceptional, and the parser is developed test-first against them.
-- **No unnecessary dependencies.** A single self-contained executable, with nothing else to install.
-- **Enterprise-friendly deployment.** Silent install and uninstall, per-machine installation, and no first-run prompts.
+- **Opens enormous logs quickly.** Files are indexed, not loaded whole. A 1.5 GB log shows its first entries in a couple of seconds and stays smooth to scroll.
+- **Follows logs as they are written,** including an entry that is only half on disk, and carries on if the log is truncated or replaced.
+- **Tabs, in one window.** Opening another log, from Explorer or anywhere else, adds a tab to the window you already have. A log that is already open is brought forward, never opened twice.
+- **Merged views.** Put several logs in one tab and read them as a single timeline. Tick boxes show and hide each file.
+- **Filtering that never gets in your way.** Type in the quick filter and the view updates in the background without taking focus from the box. Keep a filter with `+`, and switch each kept filter between showing and hiding its matches.
+- **Filters from what you are looking at.** Right-click an entry to show only or hide its component, show only its thread, or show from or up to its time. Three switches show or hide information, warnings and errors.
+- **Find** steps through matches without hiding the entries around them.
+- **A severity strip** beside the scroll bar marks where the warnings and errors are. Click it to jump there.
+- **Light and dark themes,** following the Windows setting.
+- **Settings that cannot break the app.** A damaged settings file, or a recent file that no longer exists, falls back quietly instead of stopping the app starting.
 - **No telemetry.** The app does not phone home.
 
-## Planned formats
+## Formats
 
 | Format | Example sources |
 | --- | --- |
 | CMTrace (`<![LOG[...]LOG]!>`) | Configuration Manager client and server logs, Intune Management Extension, PSAppDeployToolkit |
 | Legacy SMS (`$$<`) | Older Configuration Manager components |
-| Plain text | Anything else, shown line by line |
+| Plain text | Anything else, shown line by line with the empty columns removed |
 
-## Requirements
+UTF-8, UTF-16 and ANSI files are all read. Entries that span several lines, are cut short, or share a line with another entry are handled.
 
-- Windows 10 or Windows 11, x64 or ARM64
+## Using it
+
+| To | Do this |
+| --- | --- |
+| Open logs | `Ctrl+O`, or drop files on the window. Tick "Merge into the current view" in the Open dialog, or hold `Ctrl` while dropping, to add them to the current tab. |
+| Merge two open tabs | Hold `Ctrl` and drag one tab onto the other, or right-click a tab. |
+| Split a file back out | Right-click it under Open files and choose "Open in its own tab". |
+| Reorder tabs | Drag them, or `Ctrl+Shift+PageUp` and `Ctrl+Shift+PageDown`. |
+| Switch and close tabs | `Ctrl+Tab`, `Ctrl+W`, or middle-click a tab. |
+| Quick filter | `Ctrl+E`. `Ctrl+Enter` keeps it in the filter list. `Esc` clears it. |
+| Find | `Ctrl+F`, then `Enter` or `F3` for the next match and `Shift` for the previous one. |
+| Copy entries | Select them and press `Ctrl+C`. |
+
+## Installing
+
+Windows 10 or Windows 11, x64. Nothing else needs installing first: the .NET runtime is built in.
+
+### MSI
+
+The installer is per-machine and has no prompts, so it suits Intune, Configuration Manager and similar tools as it is.
+
+```
+msiexec /i BlackglassTrace-<version>-x64.msi /qn
+msiexec /x BlackglassTrace-<version>-x64.msi /qn
+```
+
+It installs to `C:\Program Files\Blackglass\Trace`, adds a Start menu shortcut, and registers the app as able to open `.log` and `.lo_` files. Installing a newer version replaces the older one, with no restart.
+
+The installer does not make itself the default app for `.log` files, because Windows reserves that choice for the user or an administrator. Users can choose it under **Open with**. To set it for everyone, use a default app associations file containing:
+
+```xml
+<Association Identifier=".log" ProgId="BlackglassTrace.Log" ApplicationName="Blackglass Trace" />
+```
+
+and apply it with the `DefaultAssociationsConfiguration` policy or `dism /online /Import-DefaultAppAssociations:<file>`.
+
+### Portable
+
+Unzip the portable zip anywhere and run `BlackglassTrace.exe`. It makes no changes outside its own folder apart from its settings file.
+
+### Settings
+
+Each user's window layout, recent files and kept filters are in `%LocalAppData%\Blackglass\Trace\settings.json`. Deleting the file resets them.
 
 ## Building from source
 
@@ -43,15 +79,16 @@ You need the [.NET 10 SDK](https://dotnet.microsoft.com/download).
 ```
 dotnet build Trace.slnx
 dotnet test Trace.slnx
+dotnet run --project src/Blackglass.Trace -- "C:\path\to\file.log"
 ```
 
-To run the app from source:
+To build the installer and the portable zip into `artifacts\release`:
 
 ```
-dotnet run --project src/Blackglass.Trace -- "C:path	oile.log"
+powershell -NoProfile -ExecutionPolicy Bypass -File build\build-release.ps1
 ```
 
-The app is at an early stage. It has tabs, merged views of several logs, a filter list, find, and light and dark themes. Installers and releases are still to come.
+The installer is built with the WiX Toolset 5, which is restored automatically.
 
 ## Licence
 

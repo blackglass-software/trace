@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Package.wxs -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+
+  <!-- The UpgradeCode never changes: it is how a new version finds and replaces an old one. -->
+  <Package Name="Blackglass Trace"
+           Manufacturer="Blackglass Software"
+           Version="$(var.ProductVersion)"
+           UpgradeCode="6F0B0C39-2B6C-4E0B-9C55-7A3E7C1D4A10"
+           Scope="perMachine"
+           Compressed="yes">
+
+    <SummaryInformation Description="Blackglass Trace log viewer" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Blackglass Trace is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="AppIcon" SourceFile="..\src\Blackglass.Trace\app.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/blackglass-software/trace" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/blackglass-software/trace/issues" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="CompanyFolder" Name="Blackglass">
+        <Directory Id="INSTALLFOLDER" Name="Trace" />
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="Blackglass Trace">
+      <ComponentRef Id="Application" />
+      <ComponentGroupRef Id="Runtime" />
+    </Feature>
+
+    <!-- Everything published beside the program: the few native libraries it loads. -->
+    <ComponentGroup Id="Runtime" Directory="INSTALLFOLDER">
+      <Files Include="$(var.PublishDir)**">
+        <Exclude Files="$(var.PublishDir)BlackglassTrace.exe" />
+      </Files>
+    </ComponentGroup>
+
+    <Component Id="Application" Directory="INSTALLFOLDER" Guid="B0C5A2E4-6C1B-4B7B-8A52-1D9C0E6F3A21" Bitness="always64">
+      <File Id="TraceExe" Source="$(var.PublishDir)BlackglassTrace.exe" KeyPath="yes">
+        <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="Blackglass Trace"
+                  Description="View CMTrace-format and plain text logs" WorkingDirectory="INSTALLFOLDER" Advertise="no" />
+      </File>
+
+      <!--
+        Registers the program as able to open .log and .lo_ files, so it appears under Open with
+        and in Default apps. It does not make itself the default: Windows leaves that to the
+        user, or to an administrator's default associations file.
+      -->
+      <RegistryKey Root="HKLM" Key="SOFTWARE\Classes\BlackglassTrace.Log">
+        <RegistryValue Type="string" Value="Log file" />
+        <RegistryValue Key="DefaultIcon" Type="string" Value="&quot;[#TraceExe]&quot;,0" />
+        <RegistryValue Key="shell\open\command" Type="string" Value="&quot;[#TraceExe]&quot; &quot;%1&quot;" />
+      </RegistryKey>
+      <RegistryValue Root="HKLM" Key="SOFTWARE\Classes\.log\OpenWithProgids" Name="BlackglassTrace.Log" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="SOFTWARE\Classes\.lo_\OpenWithProgids" Name="BlackglassTrace.Log" Type="string" Value="" />
+
+      <RegistryKey Root="HKLM" Key="SOFTWARE\Classes\Applications\BlackglassTrace.exe">
+        <RegistryValue Name="FriendlyAppName" Type="string" Value="Blackglass Trace" />
+        <RegistryValue Key="shell\open\command" Type="string" Value="&quot;[#TraceExe]&quot; &quot;%1&quot;" />
+        <RegistryValue Key="SupportedTypes" Name=".log" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".lo_" Type="string" Value="" />
+      </RegistryKey>
+
+      <RegistryKey Root="HKLM" Key="SOFTWARE\Blackglass\Trace\Capabilities">
+        <RegistryValue Name="ApplicationName" Type="string" Value="Blackglass Trace" />
+        <RegistryValue Name="ApplicationDescription" Type="string" Value="A fast, modern viewer for CMTrace-format and plain text logs." />
+        <RegistryValue Key="FileAssociations" Name=".log" Type="string" Value="BlackglassTrace.Log" />
+        <RegistryValue Key="FileAssociations" Name=".lo_" Type="string" Value="BlackglassTrace.Log" />
+      </RegistryKey>
+      <RegistryValue Root="HKLM" Key="SOFTWARE\RegisteredApplications" Name="Blackglass Trace" Type="string" Value="SOFTWARE\Blackglass\Trace\Capabilities" />
+
+      <!-- Lets "BlackglassTrace" be typed into Run or a command prompt. -->
+      <RegistryKey Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\BlackglassTrace.exe">
+        <RegistryValue Type="string" Value="[#TraceExe]" />
+      </RegistryKey>
+    </Component>
+
+  </Package>
+</Wix>
