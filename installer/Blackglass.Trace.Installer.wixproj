@@ -9,6 +9,12 @@
     <DefineConstants>ProductVersion=$(VersionPrefix);PublishDir=$(PublishDir)</DefineConstants>
     <!-- The consistency checks need administrator rights, which the build server has and a desk may not. -->
     <SuppressValidation Condition="'$(GITHUB_ACTIONS)' != 'true'">true</SuppressValidation>
+    <!--
+      These two checks assume a Start menu shortcut is per-user. This package only ever installs
+      per-machine, so the shortcut goes in the all-users Start menu beside per-machine files.
+    -->
+    <SuppressIces>ICE43;ICE57</SuppressIces>
   </PropertyGroup>
+
 
 </Project>
