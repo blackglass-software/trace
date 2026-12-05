@@ -1,0 +1,34 @@
+# Build output
+[Bb]in/
+[Oo]bj/
+artifacts/
+publish/
+*.msi
+*.wixpdb
+
+# IDE and user files
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.DotSettings.user
+
+# Test and coverage output
+TestResults/
+coverage/
+*.trx
+*.coverage
+
+# NuGet
+*.nupkg
+packages/
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Local scratch
+*.log
+!tests/**/*.log

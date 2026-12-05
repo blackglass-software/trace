@@ -1,0 +1,16 @@
+* text=auto
+
+*.cs      text eol=crlf
+*.xaml    text eol=crlf
+*.csproj  text eol=crlf
+*.props   text eol=crlf
+*.targets text eol=crlf
+*.sln     text eol=crlf
+*.slnx    text eol=crlf
+*.md      text
+*.yml     text eol=lf
+
+# Sample logs are test fixtures: byte-exact, never normalised
+tests/**/*.log binary
+*.png binary
+*.ico binary
