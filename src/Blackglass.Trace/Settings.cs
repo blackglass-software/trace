@@ -7,6 +7,17 @@ namespace Blackglass.Trace;
 /// Remembered window layout and recent files. Loading never fails: a missing, damaged or
 /// out-of-date file simply gives the defaults, so bad settings can never stop the app starting.
 /// </summary>
+/// <summary>A filter kept in the filter list.</summary>
+internal sealed class SavedFilter
+{
+    public string Text { get; set; } = string.Empty;
+
+    /// <summary>True to hide matching entries, false to show only matching entries.</summary>
+    public bool Hide { get; set; }
+
+    public bool Enabled { get; set; } = true;
+}
+
 internal sealed class Settings
 {
     private const int MaxRecentFiles = 15;
@@ -26,6 +37,10 @@ internal sealed class Settings
     public bool Maximized { get; set; }
 
     public double DetailsHeight { get; set; } = 150;
+
+    public double SidePaneWidth { get; set; } = 260;
+
+    public List<SavedFilter> Filters { get; set; } = [];
 
     private static string FilePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -90,6 +105,8 @@ internal sealed class Settings
         Width = Valid(Width, 480, 10000) ? Width : 1100;
         Height = Valid(Height, 300, 10000) ? Height : 700;
         DetailsHeight = Valid(DetailsHeight, 40, 5000) ? DetailsHeight : 150;
+        SidePaneWidth = Valid(SidePaneWidth, 150, 2000) ? SidePaneWidth : 260;
+        Filters = [.. (Filters ?? []).Where(f => f is not null && !string.IsNullOrEmpty(f.Text)).Take(100)];
         if (Left is double left && !Valid(left, -50000, 50000))
         {
             Left = null;

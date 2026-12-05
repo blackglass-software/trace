@@ -26,6 +26,10 @@ internal static class Theme
         ("WarningRow", "#463A14", "#FFF3C4"),
         ("ScrollThumb", "#56565D", "#B9B9C1"),
         ("ScrollThumbHover", "#74747C", "#93939C"),
+        ("InfoIcon", "#4C9FFF", "#2B7DE0"),
+        ("WarningIcon", "#E0A91B", "#C98A00"),
+        ("ErrorIcon", "#F0625D", "#D3352F"),
+        ("TabActive", "#1B1B1D", "#FFFFFF"),
     ];
 
     public static bool IsDark { get; private set; }

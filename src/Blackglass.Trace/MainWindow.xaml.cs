@@ -1,79 +1,80 @@
 using System.Globalization;
 using System.IO;
-using System.Text;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Blackglass.Trace.Core;
-using Microsoft.Win32;
 
 namespace Blackglass.Trace;
 
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "The open document is disposed when the window closes.")]
 public partial class MainWindow : Window
 {
-    private const int MaxRowsToCopy = 50_000;
-
     private readonly Settings _settings;
-    private readonly RowList _rows = new();
+    private readonly List<LogTabView> _tabs = [];
     private readonly DispatcherTimer _filterTimer;
-    private readonly List<GridViewColumn> _detailColumns;
-    private LogDocument? _document;
-    private ScrollViewer? _scrollViewer;
-    private bool _firstView;
-    private bool _structuredLayout = true;
+    private LogTabView? _active;
+    private bool _loadingFilterText;
 
-    internal MainWindow(Settings settings, string? pathToOpen)
+    internal MainWindow(Settings settings, IReadOnlyList<string> pathsToOpen)
     {
         _settings = settings;
         InitializeComponent();
 
-        _detailColumns = [ComponentColumn, TimeColumn];
-        List.ItemsSource = _rows;
-
-        // The filter waits for a pause in typing, and is applied in the background. Nothing here
-        // ever touches the text box itself, so the caret and focus stay exactly where they are.
+        // The quick filter waits for a pause in typing and is applied in the background. Nothing
+        // here ever touches the text box itself, so the caret and focus stay exactly where they are.
         _filterTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         _filterTimer.Tick += (_, _) =>
         {
             _filterTimer.Stop();
-            _document?.SetFilter(FilterBox.Text);
+            if (_active is not null)
+            {
+                _active.QuickFilter = FilterBox.Text;
+                ApplyFilter(_active);
+            }
         };
-
-        List.SizeChanged += (_, _) => FitTextColumn();
-        foreach (GridViewColumn column in _detailColumns)
-        {
-            System.ComponentModel.DependencyPropertyDescriptor
-                .FromProperty(GridViewColumn.WidthProperty, typeof(GridViewColumn))
-                .AddValueChanged(column, (_, _) => FitTextColumn());
-        }
 
         RestorePlacement();
         RefreshRecentLists();
-        ShowEmptyState(null);
+        RebuildFilterList();
+        ShowActiveTab();
 
         SourceInitialized += (_, _) => Theme.ApplyTitleBar(this);
-        Loaded += (_, _) =>
+        Loaded += (_, _) => OpenFiles(pathsToOpen, merge: false);
+        Closing += (_, _) => SavePlacement();
+        Closed += (_, _) =>
         {
-            if (!string.IsNullOrWhiteSpace(pathToOpen))
+            foreach (LogTabView tab in _tabs)
             {
-                OpenFile(pathToOpen);
+                tab.Close();
             }
         };
-        Closing += (_, _) => SavePlacement();
-        Closed += (_, _) => _document?.Dispose();
 
-        CommandBindings.Add(new CommandBinding(ApplicationCommands.Open, (_, _) => BrowseForFile()));
-        CommandBindings.Add(new CommandBinding(ApplicationCommands.Find, (_, _) =>
-        {
-            FilterBox.Focus();
-            FilterBox.SelectAll();
-        }));
+        CommandBindings.Add(new CommandBinding(ApplicationCommands.Open, (_, _) => BrowseForFiles()));
+        CommandBindings.Add(new CommandBinding(ApplicationCommands.Find, (_, _) => FocusBox(FindBox)));
+        InputBindings.Add(new KeyBinding(new RelayCommand(() => FocusBox(FilterBox)), Key.E, ModifierKeys.Control));
+        InputBindings.Add(new KeyBinding(new RelayCommand(() => _ = FindAsync(forward: true)), Key.F3, ModifierKeys.None));
+        InputBindings.Add(new KeyBinding(new RelayCommand(() => _ = FindAsync(forward: false)), Key.F3, ModifierKeys.Shift));
+        InputBindings.Add(new KeyBinding(new RelayCommand(() => CloseTab(_active)), Key.W, ModifierKeys.Control));
+        InputBindings.Add(new KeyBinding(new RelayCommand(() => CycleTab(1)), Key.Tab, ModifierKeys.Control));
+        InputBindings.Add(new KeyBinding(new RelayCommand(() => CycleTab(-1)), Key.Tab, ModifierKeys.Control | ModifierKeys.Shift));
     }
 
     private static string AppName => "Blackglass Trace";
+
+    /// <summary>Opens files passed on by a later launch, and brings this window forward.</summary>
+    internal void ReceiveFiles(string[] paths)
+    {
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+
+        Activate();
+        OpenFiles(paths, merge: false);
+    }
 
     protected override void OnDragOver(DragEventArgs e)
     {
@@ -87,175 +88,332 @@ public partial class MainWindow : Window
         ArgumentNullException.ThrowIfNull(e);
         if (e.Data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } files)
         {
-            OpenFile(files[0]);
+            // Dropping with Ctrl held adds the files to the current view instead of new tabs.
+            OpenFiles(files, merge: (e.KeyStates & DragDropKeyStates.ControlKey) != 0);
         }
-    }
-
-    private void OpenFile(string path)
-    {
-        string fullPath;
-        try
-        {
-            fullPath = Path.GetFullPath(path);
-        }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException)
-        {
-            ShowEmptyState($"That path could not be opened: {ex.Message}");
-            return;
-        }
-
-        // Opening the log that is already open does nothing, however it was asked for.
-        if (_document is not null && string.Equals(_document.Path, fullPath, StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-
-        _document?.Dispose();
-        _rows.Apply(null);
-        _firstView = true;
-        ClearDetails();
-        EmptyState.Visibility = Visibility.Collapsed;
-        Title = $"{Path.GetFileName(fullPath)} - {AppName}";
-        StatusText.Text = "Opening...";
-
-        _document = new LogDocument(fullPath, FilterBox.Text, Dispatcher, OnView, OnOpenFailed);
-
-        _settings.AddRecent(fullPath);
-        _settings.Save();
-        RefreshRecentLists();
-    }
-
-    private void OnOpenFailed(LogDocument document, string message)
-    {
-        if (!ReferenceEquals(document, _document))
-        {
-            return;
-        }
-
-        _document.Dispose();
-        _document = null;
-        _settings.RemoveRecent(document.Path);
-        _settings.Save();
-        RefreshRecentLists();
-        ShowEmptyState($"Could not open {document.Path}\n{message}");
-    }
-
-    private void OnView(LogDocument document, ViewSnapshot view)
-    {
-        if (!ReferenceEquals(document, _document))
-        {
-            return;
-        }
-
-        int selectedEntry = List.SelectedItems.Count == 1 && List.SelectedItem is LogRow selected ? selected.Index : -1;
-        bool wasAtEnd = _firstView || IsScrolledToEnd();
-        int oldCount = _rows.Count;
-
-        SetStructuredLayout(view.Structured);
-        bool rowsMoved = _rows.Apply(view);
-
-        if (rowsMoved && selectedEntry >= 0)
-        {
-            int index = _rows.ViewIndexOfEntry(selectedEntry);
-            if (index >= 0)
-            {
-                List.SelectedIndex = index;
-                if (!wasAtEnd)
-                {
-                    List.ScrollIntoView(List.SelectedItem);
-                }
-            }
-        }
-
-        // Follow the log while the view is at the end, like a terminal does. Scroll up to stop.
-        if (wasAtEnd && _rows.Count > 0 && (_firstView || _rows.Count != oldCount || rowsMoved))
-        {
-            List.ScrollIntoView(_rows[_rows.Count - 1]);
-        }
-
-        if (view.Total > 0 || !view.Scanning)
-        {
-            _firstView = false;
-        }
-
-        StatusText.Text = view.Matches is null
-            ? string.Create(CultureInfo.CurrentCulture, $"{view.Total:N0} entries")
-            : string.Create(CultureInfo.CurrentCulture, $"{view.Count:N0} of {view.Total:N0} entries{(view.Scanning ? "..." : string.Empty)}");
     }
 
     /// <summary>
-    /// A plain text log has no component, time or thread, so those columns are removed rather
-    /// than shown empty, and the text gets the full width.
+    /// Opens files, each in its own tab or merged into the current one. A file that is already
+    /// open is brought forward rather than opened a second time.
     /// </summary>
-    private void SetStructuredLayout(bool structured)
+    private void OpenFiles(IReadOnlyList<string> paths, bool merge)
     {
-        if (structured == _structuredLayout)
+        LogTabView? target = merge ? _active : null;
+        foreach (string path in paths)
+        {
+            string fullPath;
+            try
+            {
+                fullPath = Path.GetFullPath(path);
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException)
+            {
+                StatusText.Text = $"That path could not be opened: {ex.Message}";
+                continue;
+            }
+
+            if (merge)
+            {
+                target ??= AddTab();
+                target.AddFile(fullPath);
+            }
+            else
+            {
+                LogTabView? existing = _tabs.FirstOrDefault(t =>
+                    t.Sources.Count == 1 && string.Equals(t.Sources[0].Path, fullPath, StringComparison.OrdinalIgnoreCase));
+                if (existing is not null)
+                {
+                    target = existing;
+                    continue;
+                }
+
+                target = AddTab();
+                target.AddFile(fullPath);
+            }
+
+            _settings.AddRecent(fullPath);
+        }
+
+        if (target is not null)
+        {
+            _active = target;
+            _settings.Save();
+            RefreshRecentLists();
+            ShowActiveTab();
+        }
+    }
+
+    private LogTabView AddTab()
+    {
+        var tab = new LogTabView { Visibility = Visibility.Collapsed };
+        tab.Changed += () => OnTabChanged(tab);
+        tab.SelectionChanged += () =>
+        {
+            if (ReferenceEquals(tab, _active))
+            {
+                ShowDetails();
+            }
+        };
+        _tabs.Add(tab);
+        ViewHost.Children.Add(tab);
+        ApplyFilter(tab);
+        return tab;
+    }
+
+    private void CloseTab(LogTabView? tab)
+    {
+        if (tab is null)
         {
             return;
         }
 
-        _structuredLayout = structured;
-        Columns.Columns.Clear();
-        if (structured)
+        int index = _tabs.IndexOf(tab);
+        _tabs.Remove(tab);
+        ViewHost.Children.Remove(tab);
+        tab.Close();
+        if (ReferenceEquals(tab, _active))
         {
-            foreach (GridViewColumn column in _detailColumns)
+            _active = _tabs.Count == 0 ? null : _tabs[Math.Min(index, _tabs.Count - 1)];
+        }
+
+        ShowActiveTab();
+    }
+
+    private void CycleTab(int step)
+    {
+        if (_tabs.Count > 1 && _active is not null)
+        {
+            _active = _tabs[(_tabs.IndexOf(_active) + step + _tabs.Count) % _tabs.Count];
+            ShowActiveTab();
+        }
+    }
+
+    private void OnTabChanged(LogTabView tab)
+    {
+        // A file that could not be opened is dropped from the recent list, so it is not offered again.
+        foreach (LogSource source in tab.Sources.Where(s => s.Error is not null))
+        {
+            if (_settings.RecentFiles.Contains(source.Path, StringComparer.OrdinalIgnoreCase))
             {
-                Columns.Columns.Add(column);
+                _settings.RemoveRecent(source.Path);
+                _settings.Save();
+                RefreshRecentLists();
             }
         }
 
-        Columns.Columns.Add(TextColumn);
-
-        FitTextColumn();
+        RebuildTabStrip();
+        if (ReferenceEquals(tab, _active))
+        {
+            RebuildFileList();
+            ShowStatus();
+        }
     }
 
-    /// <summary>Gives the log text whatever width the other columns leave, so nothing scrolls sideways.</summary>
-    private void FitTextColumn()
+    /// <summary>Brings the active tab's grid, files, filter and details onto the screen.</summary>
+    private void ShowActiveTab()
     {
-        double others = 0;
-        foreach (GridViewColumn column in Columns.Columns)
+        foreach (LogTabView tab in _tabs)
         {
-            if (!ReferenceEquals(column, TextColumn))
-            {
-                others += column.ActualWidth;
-            }
+            tab.Visibility = ReferenceEquals(tab, _active) ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        const double ScrollBarAndPadding = 16;
-        TextColumn.Width = Math.Max(200, List.ActualWidth - others - ScrollBarAndPadding);
+        EmptyState.Visibility = _active is null ? Visibility.Visible : Visibility.Collapsed;
+        Title = _active is null ? AppName : $"{_active.Title} - {AppName}";
+
+        _loadingFilterText = true;
+        FilterBox.Text = _active?.QuickFilter ?? string.Empty;
+        _loadingFilterText = false;
+
+        RebuildTabStrip();
+        RebuildFileList();
+        ShowDetails();
+        ShowStatus();
     }
 
-    private bool IsScrolledToEnd()
+    private void RebuildTabStrip()
     {
-        _scrollViewer ??= FindDescendant<ScrollViewer>(List);
-        return _scrollViewer is null
-            || _scrollViewer.VerticalOffset + _scrollViewer.ViewportHeight >= _scrollViewer.ExtentHeight - 1;
-    }
-
-    private static T? FindDescendant<T>(DependencyObject parent)
-        where T : DependencyObject
-    {
-        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        TabStrip.Children.Clear();
+        foreach (LogTabView tab in _tabs)
         {
-            DependencyObject child = VisualTreeHelper.GetChild(parent, i);
-            if (child is T match)
+            bool active = ReferenceEquals(tab, _active);
+            var title = new TextBlock
             {
-                return match;
+                Text = tab.Title,
+                MaxWidth = 240,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(10, 0, 4, 0),
+            };
+            var close = new Button { Style = (Style)FindResource("GlyphButton"), Content = "✕", FontSize = 9, ToolTip = "Close tab (Ctrl+W)" };
+            AutomationProperties.SetName(close, $"Close {tab.Title}");
+            close.Click += (_, _) => CloseTab(tab);
+
+            var content = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 4, 0) };
+            content.Children.Add(title);
+            content.Children.Add(close);
+
+            var header = new Border
+            {
+                Child = content,
+                Height = 24,
+                BorderThickness = active ? new Thickness(0, 2, 1, 0) : new Thickness(0, 0, 1, 0),
+                ToolTip = string.Join("\n", tab.Sources.Select(s => s.Path)),
+            };
+            header.SetResourceReference(Border.BackgroundProperty, active ? "TabActive" : "Surface");
+            header.SetResourceReference(Border.BorderBrushProperty, active ? "Accent" : "Border");
+            if (!active)
+            {
+                title.SetResourceReference(TextBlock.ForegroundProperty, "TextDim");
             }
 
-            if (FindDescendant<T>(child) is T nested)
+            AutomationProperties.SetName(header, tab.Title);
+            header.MouseLeftButtonDown += (_, _) =>
             {
-                return nested;
-            }
+                _active = tab;
+                ShowActiveTab();
+            };
+            header.MouseDown += (_, e) =>
+            {
+                if (e.ChangedButton == MouseButton.Middle)
+                {
+                    CloseTab(tab);
+                }
+            };
+            TabStrip.Children.Add(header);
+        }
+    }
+
+    /// <summary>Lists the active tab's files, each with a tick box to show or hide it in the view.</summary>
+    private void RebuildFileList()
+    {
+        FileList.Children.Clear();
+        LogTabView? tab = _active;
+        if (tab is null)
+        {
+            return;
         }
 
-        return null;
+        foreach (LogSource source in tab.Sources)
+        {
+            var box = new CheckBox { IsChecked = source.Visible };
+            AutomationProperties.SetName(box, $"Show {source.Name}");
+            box.Checked += (_, _) => tab.SetVisible(source, true);
+            box.Unchecked += (_, _) => tab.SetVisible(source, false);
+
+            var name = new TextBlock { Text = source.Name, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
+            if (source.Error is not null)
+            {
+                name.SetResourceReference(TextBlock.ForegroundProperty, "ErrorIcon");
+            }
+
+            var close = new Button { Style = (Style)FindResource("GlyphButton"), Content = "✕", FontSize = 9, ToolTip = "Close this file" };
+            AutomationProperties.SetName(close, $"Close {source.Name}");
+            close.Click += (_, _) =>
+            {
+                if (tab.Sources.Count <= 1)
+                {
+                    CloseTab(tab);
+                }
+                else
+                {
+                    tab.RemoveFile(source);
+                }
+            };
+
+            FileList.Children.Add(ListRow(box, name, close, source.Error is null ? source.Path : $"{source.Path}\n{source.Error}"));
+        }
     }
 
-    private void OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    /// <summary>Lists the kept filters, each with a tick box, a show or hide switch and a remove button.</summary>
+    private void RebuildFilterList()
     {
-        int count = List.SelectedItems.Count;
-        if (count == 1 && List.SelectedItem is LogRow row)
+        FilterList.Children.Clear();
+        foreach (SavedFilter filter in _settings.Filters)
+        {
+            var box = new CheckBox { IsChecked = filter.Enabled };
+            AutomationProperties.SetName(box, $"Use filter {filter.Text}");
+            RoutedEventHandler toggled = (_, _) =>
+            {
+                filter.Enabled = box.IsChecked == true;
+                FiltersChanged();
+            };
+            box.Checked += toggled;
+            box.Unchecked += toggled;
+
+            var mode = new Button
+            {
+                Style = (Style)FindResource("GlyphButton"),
+                Content = filter.Hide ? "Hide" : "Show",
+                MinWidth = 38,
+                ToolTip = filter.Hide
+                    ? "Hides entries containing this text. Click to show only them instead."
+                    : "Shows only entries containing this text. Click to hide them instead.",
+            };
+            mode.Click += (_, _) =>
+            {
+                filter.Hide = !filter.Hide;
+                RebuildFilterList();
+                FiltersChanged();
+            };
+
+            var text = new TextBlock { Text = filter.Text, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 0, 0) };
+
+            var remove = new Button { Style = (Style)FindResource("GlyphButton"), Content = "✕", FontSize = 9, ToolTip = "Remove this filter" };
+            AutomationProperties.SetName(remove, $"Remove filter {filter.Text}");
+            remove.Click += (_, _) =>
+            {
+                _settings.Filters.Remove(filter);
+                RebuildFilterList();
+                FiltersChanged();
+            };
+
+            var middle = new DockPanel();
+            DockPanel.SetDock(mode, Dock.Left);
+            middle.Children.Add(mode);
+            middle.Children.Add(text);
+            FilterList.Children.Add(ListRow(box, middle, remove, filter.Text));
+        }
+    }
+
+    private static Grid ListRow(UIElement left, UIElement middle, UIElement right, string toolTip)
+    {
+        var row = new Grid { Height = 22, ToolTip = toolTip, Background = Brushes.Transparent };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(middle, 1);
+        Grid.SetColumn(right, 2);
+        row.Children.Add(left);
+        row.Children.Add(middle);
+        row.Children.Add(right);
+        return row;
+    }
+
+    private void FiltersChanged()
+    {
+        _settings.Save();
+        foreach (LogTabView tab in _tabs)
+        {
+            ApplyFilter(tab);
+        }
+    }
+
+    /// <summary>Combines a tab's quick filter with the ticked filters in the list.</summary>
+    private void ApplyFilter(LogTabView tab)
+    {
+        List<SavedFilter> enabled = [.. _settings.Filters.Where(f => f.Enabled)];
+        tab.SetFilter(new LogFilter(
+            all: [tab.QuickFilter],
+            any: enabled.Where(f => !f.Hide).Select(f => f.Text),
+            none: enabled.Where(f => f.Hide).Select(f => f.Text)));
+    }
+
+    private void ShowDetails()
+    {
+        LogTabView? tab = _active;
+        LogRow? row = tab?.SelectedRow;
+        if (tab is not null && row is not null)
         {
             LogEntry entry = row.Entry;
             var meta = new List<string>();
@@ -279,87 +437,101 @@ public partial class MainWindow : Window
                 meta.Add($"Source: {entry.SourceFile}");
             }
 
+            if (tab.Sources.Count > 1)
+            {
+                meta.Add($"File: {row.Source.Name}");
+            }
+
             DetailsMeta.Text = string.Join("     ", meta);
             DetailsMeta.Visibility = meta.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             DetailsText.Text = entry.Message;
         }
-        else if (count > 1)
+        else if (tab is not null && tab.SelectedCount > 1)
         {
-            DetailsMeta.Text = string.Create(CultureInfo.CurrentCulture, $"{count:N0} entries selected");
+            DetailsMeta.Text = string.Create(CultureInfo.CurrentCulture, $"{tab.SelectedCount:N0} entries selected");
             DetailsMeta.Visibility = Visibility.Visible;
             DetailsText.Text = string.Empty;
         }
         else
         {
-            ClearDetails();
+            DetailsMeta.Text = string.Empty;
+            DetailsMeta.Visibility = Visibility.Collapsed;
+            DetailsText.Text = string.Empty;
         }
     }
 
-    private void ClearDetails()
+    private void ShowStatus()
     {
-        DetailsMeta.Text = string.Empty;
-        DetailsMeta.Visibility = Visibility.Collapsed;
-        DetailsText.Text = string.Empty;
+        ViewSnapshot? view = _active?.View;
+        if (_active is null)
+        {
+            StatusText.Text = string.Empty;
+        }
+        else if (view is null)
+        {
+            StatusText.Text = "Opening...";
+        }
+        else
+        {
+            string files = _active.Sources.Count == 1 ? "1 file" : string.Create(CultureInfo.CurrentCulture, $"{_active.Sources.Count} files");
+            string entries = view.Filtered || view.Count != view.Total
+                ? string.Create(CultureInfo.CurrentCulture, $"{view.Count:N0} of {view.Total:N0} entries shown")
+                : string.Create(CultureInfo.CurrentCulture, $"{view.Total:N0} entries");
+            StatusText.Text = $"{files}     {entries}{(view.Scanning ? "     Working..." : string.Empty)}";
+        }
     }
 
-    private void OnListKeyDown(object sender, KeyEventArgs e)
+    private static void FocusBox(TextBox box)
     {
-        if (Keyboard.Modifiers != ModifierKeys.Control)
+        box.Focus();
+        box.SelectAll();
+    }
+
+    private async Task FindAsync(bool forward)
+    {
+        LogTabView? tab = _active;
+        string text = FindBox.Text;
+        if (tab is null || text.Length == 0)
         {
             return;
         }
 
-        if (e.Key == Key.C)
+        bool found = await tab.FindAsync(text, forward);
+        if (!found && ReferenceEquals(tab, _active))
         {
-            CopySelection();
-            e.Handled = true;
+            StatusText.Text = $"\"{text}\" was not found";
         }
-        else if (e.Key == Key.A && _rows.Count > MaxRowsToCopy)
+        else if (found)
         {
-            // Selecting millions of rows would mean reading the whole file for no benefit.
-            e.Handled = true;
+            ShowStatus();
         }
     }
 
-    private void CopySelection()
+    private void OnFindTextChanged(object sender, TextChangedEventArgs e) =>
+        FindHint.Visibility = FindBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    private void OnFindKeyDown(object sender, KeyEventArgs e)
     {
-        if (List.SelectedItems.Count == 0 || List.SelectedItems.Count > MaxRowsToCopy)
+        if (e.Key == Key.Enter)
         {
-            return;
+            _ = FindAsync(forward: Keyboard.Modifiers != ModifierKeys.Shift);
+            e.Handled = true;
         }
-
-        var rows = List.SelectedItems.OfType<LogRow>().OrderBy(r => r.Index).ToList();
-        var text = new StringBuilder();
-        foreach (LogRow row in rows)
+        else if (e.Key == Key.Escape)
         {
-            if (row.Time.Length > 0)
-            {
-                text.Append(row.Time).Append('\t');
-            }
-
-            if (row.Component.Length > 0)
-            {
-                text.Append(row.Component).Append('\t');
-            }
-
-            text.AppendLine(row.Entry.Message);
-        }
-
-        try
-        {
-            Clipboard.SetText(text.ToString());
-        }
-        catch (System.Runtime.InteropServices.COMException)
-        {
-            // Another application is holding the clipboard open. Nothing useful to do about it.
+            _active?.FocusList();
+            e.Handled = true;
         }
     }
 
     private void OnFilterTextChanged(object sender, TextChangedEventArgs e)
     {
         FilterHint.Visibility = FilterBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        _filterTimer.Stop();
-        _filterTimer.Start();
+        if (!_loadingFilterText)
+        {
+            _filterTimer.Stop();
+            _filterTimer.Start();
+        }
     }
 
     private void OnFilterKeyDown(object sender, KeyEventArgs e)
@@ -369,22 +541,57 @@ public partial class MainWindow : Window
             FilterBox.Clear();
             e.Handled = true;
         }
+        else if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            AddQuickFilterToList();
+            e.Handled = true;
+        }
     }
 
-    private void OnOpenClick(object sender, RoutedEventArgs e) => BrowseForFile();
+    private void OnAddFilterClick(object sender, RoutedEventArgs e) => AddQuickFilterToList();
 
-    private void BrowseForFile()
+    /// <summary>Moves the quick filter into the list, where it stays until it is removed.</summary>
+    private void AddQuickFilterToList()
     {
-        var dialog = new OpenFileDialog
+        string text = FilterBox.Text.Trim();
+        if (text.Length == 0)
         {
-            Title = "Open log file",
-            Filter = "Log files (*.log;*.lo_;*.txt)|*.log;*.lo_;*.txt|All files (*.*)|*.*",
-            CheckFileExists = true,
-        };
+            return;
+        }
 
-        if (dialog.ShowDialog(this) == true)
+        SavedFilter? existing = _settings.Filters.FirstOrDefault(f => string.Equals(f.Text, text, StringComparison.OrdinalIgnoreCase));
+        if (existing is null)
         {
-            OpenFile(dialog.FileName);
+            _settings.Filters.Add(new SavedFilter { Text = text });
+        }
+        else
+        {
+            existing.Enabled = true;
+        }
+
+        _filterTimer.Stop();
+        _loadingFilterText = true;
+        FilterBox.Clear();
+        _loadingFilterText = false;
+        if (_active is not null)
+        {
+            _active.QuickFilter = string.Empty;
+        }
+
+        RebuildFilterList();
+        FiltersChanged();
+    }
+
+    private void OnOpenClick(object sender, RoutedEventArgs e) => BrowseForFiles();
+
+    private void BrowseForFiles()
+    {
+        (string[] Files, bool Merge)? choice = OpenLogDialog.Show(
+            this,
+            _active is null ? "Merge the selected files into one view" : "Merge into the current view");
+        if (choice is not null)
+        {
+            OpenFiles(choice.Value.Files, choice.Value.Merge);
         }
     }
 
@@ -406,25 +613,16 @@ public partial class MainWindow : Window
                     Style = (Style)FindResource("ListButton"),
                     Content = new TextBlock { Text = path, TextTrimming = TextTrimming.CharacterEllipsis },
                     ToolTip = path,
-                    Tag = path,
                 };
-                System.Windows.Automation.AutomationProperties.SetName(button, path);
+                AutomationProperties.SetName(button, path);
                 button.Click += (_, _) =>
                 {
                     RecentPopup.IsOpen = false;
-                    OpenFile(path);
+                    OpenFiles([path], merge: false);
                 };
                 list.Items.Add(button);
             }
         }
-    }
-
-    private void ShowEmptyState(string? message)
-    {
-        Title = AppName;
-        StatusText.Text = string.Empty;
-        EmptyMessage.Text = message ?? "Open a log file, or drop one here.";
-        EmptyState.Visibility = Visibility.Visible;
     }
 
     private void RestorePlacement()
@@ -432,6 +630,7 @@ public partial class MainWindow : Window
         Width = _settings.Width;
         Height = _settings.Height;
         DetailsRow.Height = new GridLength(_settings.DetailsHeight);
+        SideColumn.Width = new GridLength(_settings.SidePaneWidth);
 
         // Only restore a position that is still on a screen: a monitor may have been unplugged.
         if (_settings.Left is double left && _settings.Top is double top &&
@@ -468,6 +667,20 @@ public partial class MainWindow : Window
 
         _settings.Maximized = WindowState == WindowState.Maximized;
         _settings.DetailsHeight = DetailsRow.ActualHeight;
+        _settings.SidePaneWidth = SideColumn.ActualWidth;
         _settings.Save();
+    }
+
+    private sealed class RelayCommand(Action action) : ICommand
+    {
+        public event EventHandler? CanExecuteChanged
+        {
+            add { }
+            remove { }
+        }
+
+        public bool CanExecute(object? parameter) => true;
+
+        public void Execute(object? parameter) => action();
     }
 }

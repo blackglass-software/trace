@@ -51,7 +51,7 @@ To run the app from source:
 dotnet run --project src/Blackglass.Trace -- "C:path	oile.log"
 ```
 
-The app is at an early stage: it opens and follows a log, filters, and has light and dark themes. Installers and releases are still to come.
+The app is at an early stage. It has tabs, merged views of several logs, a filter list, find, and light and dark themes. Installers and releases are still to come.
 
 ## Licence
 

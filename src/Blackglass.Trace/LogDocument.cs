@@ -1,217 +1,156 @@
-using System.Collections;
-using System.Collections.Specialized;
-using System.ComponentModel;
-using System.Globalization;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Windows.Threading;
 using Blackglass.Trace.Core;
 
 namespace Blackglass.Trace;
 
-/// <summary>One row of the grid: a parsed entry plus the text shown in each column.</summary>
-internal sealed class LogRow
+/// <summary>One log file inside a tab.</summary>
+internal sealed class LogSource(int id, string path)
 {
-    private const int MaxRowText = 2000;
+    private volatile bool _visible = true;
 
-    public LogRow(int index, int generation, LogEntry entry)
+    public int Id { get; } = id;
+
+    public string Path { get; } = path;
+
+    public string Name { get; } = System.IO.Path.GetFileName(path);
+
+    /// <summary>Whether the file's entries are included in the tab's view.</summary>
+    public bool Visible
     {
-        Index = index;
-        Generation = generation;
-        Entry = entry;
-        Text = SingleLine(entry.Message);
-        Time = entry.Timestamp is DateTime t
-            ? string.Create(CultureInfo.CurrentCulture, $"{t:d} {t:HH:mm:ss.fff}")
-            : string.Empty;
+        get => _visible;
+        set => _visible = value;
     }
 
-    public int Index { get; }
+    /// <summary>The open file, once the background worker has opened it.</summary>
+    public LogFile? File { get; set; }
 
-    public int Generation { get; }
+    /// <summary>Why the file could not be opened, if it could not.</summary>
+    public string? Error { get; set; }
 
-    public LogEntry Entry { get; }
+    public bool Structured { get; set; }
 
-    public string Text { get; }
+    // Everything below belongs to the background worker.
+    public int Generation { get; set; }
 
-    public string Time { get; }
+    public int StructureSampled { get; set; }
 
-    public string Component => Entry.Component;
+    public long LastTime { get; set; }
 
-    public string Thread => Entry.Thread;
+    /// <summary>The time of each entry, never going backwards, so files can be merged in order.</summary>
+    public ChunkedList<long> Times { get; set; } = new();
 
-    public LogSeverity Severity => Entry.Severity;
+    public ChunkedList<byte> Severities { get; set; } = new();
 
-    public override bool Equals(object? obj) =>
-        obj is LogRow other && other.Index == Index && other.Generation == Generation;
+    public ChunkedList<int> Matches { get; set; } = new();
 
-    public override int GetHashCode() => HashCode.Combine(Index, Generation);
+    public int ScannedTo { get; set; }
 
-    /// <summary>Flattens a message onto one line so every row has the same height.</summary>
-    private static string SingleLine(string message)
+    public int MergedTo { get; set; }
+
+    public void ResetProgress()
     {
-        ReadOnlySpan<char> span = message.AsSpan();
-        if (span.Length > MaxRowText)
+        Times = new ChunkedList<long>();
+        Severities = new ChunkedList<byte>();
+        LastTime = 0;
+        ResetMatches();
+    }
+
+    public void ResetMatches()
+    {
+        Matches = new ChunkedList<int>();
+        ScannedTo = 0;
+        MergedTo = 0;
+    }
+}
+
+/// <summary>Which entry each row of the grid shows.</summary>
+internal sealed class ViewMap
+{
+    /// <summary>Changes whenever rows already shown may have moved.</summary>
+    public int Id { get; init; }
+
+    public required LogSource[] Sources { get; init; }
+
+    /// <summary>The only visible source, when the view is not a merge.</summary>
+    public int Single { get; init; } = -1;
+
+    public ChunkedList<int>? Matches { get; init; }
+
+    public int MatchCount { get; init; }
+
+    public int[] Tail { get; init; } = [];
+
+    /// <summary>For a merged view: the source and entry of each row, packed together.</summary>
+    public ChunkedList<long>? Order { get; init; }
+
+    public int Count { get; init; }
+
+    public static long Pack(int source, int entry) => ((long)source << 32) | (uint)entry;
+
+    public (LogSource Source, int Entry) Resolve(int viewIndex)
+    {
+        if (Order is not null)
         {
-            span = span[..MaxRowText];
+            long packed = Order[viewIndex];
+            return (Sources[(int)(packed >> 32)], (int)(packed & 0xFFFFFFFF));
         }
 
-        if (span.IndexOfAny('\r', '\n', '\t') < 0)
+        LogSource source = Sources[Single];
+        if (Matches is null)
         {
-            return span.Length == message.Length ? message : span.ToString();
+            return (source, viewIndex);
         }
 
-        var builder = new System.Text.StringBuilder(span.Length);
-        bool lastWasSpace = false;
-        foreach (char c in span)
+        return (source, viewIndex < MatchCount ? Matches[viewIndex] : Tail[viewIndex - MatchCount]);
+    }
+
+    /// <summary>Finds the row showing an entry, or -1 if it is not in the view.</summary>
+    public int IndexOf(LogSource source, int entry)
+    {
+        if (Order is not null)
         {
-            if (c is '\r' or '\n' or '\t')
+            int sourceIndex = Array.IndexOf(Sources, source);
+            if (sourceIndex < 0)
             {
-                if (!lastWasSpace)
+                return -1;
+            }
+
+            long packed = Pack(sourceIndex, entry);
+            for (int i = 0; i < Count; i++)
+            {
+                if (Order[i] == packed)
                 {
-                    builder.Append(' ');
-                    lastWasSpace = true;
+                    return i;
                 }
             }
-            else
-            {
-                builder.Append(c);
-                lastWasSpace = c == ' ';
-            }
+
+            return -1;
         }
 
-        return builder.ToString();
-    }
-}
-
-/// <summary>What the grid should currently show, produced by the background worker.</summary>
-internal sealed record ViewSnapshot(
-    LogFile File,
-    int Generation,
-    int FilterId,
-    string Filter,
-    ChunkedList<int>? Matches,
-    int MatchCount,
-    int[] TailMatches,
-    int Total,
-    bool HasProvisional,
-    bool Scanning,
-    bool Structured)
-{
-    public int Count => Matches is null ? Total : MatchCount + TailMatches.Length;
-
-    public bool SameAs(ViewSnapshot? other) =>
-        other is not null &&
-        ReferenceEquals(File, other.File) &&
-        Generation == other.Generation &&
-        FilterId == other.FilterId &&
-        MatchCount == other.MatchCount &&
-        Total == other.Total &&
-        HasProvisional == other.HasProvisional &&
-        Scanning == other.Scanning &&
-        Structured == other.Structured &&
-        TailMatches.AsSpan().SequenceEqual(other.TailMatches);
-}
-
-/// <summary>
-/// The grid's data source. It looks like a list of every row, but rows are only read from the
-/// file and parsed when the grid asks for them, so a log with millions of entries costs no more
-/// than the handful on screen.
-/// </summary>
-internal sealed class RowList : IList, INotifyCollectionChanged, INotifyPropertyChanged
-{
-    private const int MaxIncrementalAdds = 200;
-    private const int MaxCachedRows = 4000;
-
-    private readonly Dictionary<int, LogRow> _cache = [];
-    private ViewSnapshot? _view;
-    private int _count;
-
-    public event NotifyCollectionChangedEventHandler? CollectionChanged;
-
-    public event PropertyChangedEventHandler? PropertyChanged;
-
-    public int Count => _count;
-
-    public bool IsFixedSize => false;
-
-    public bool IsReadOnly => true;
-
-    public bool IsSynchronized => false;
-
-    public object SyncRoot => this;
-
-    public object? this[int index]
-    {
-        get => GetRow(index);
-        set => throw new NotSupportedException();
-    }
-
-    /// <summary>Switches to a new view. Returns true if existing rows may have moved or changed.</summary>
-    public bool Apply(ViewSnapshot? view)
-    {
-        ViewSnapshot? old = _view;
-        int oldCount = _count;
-        int newCount = view?.Count ?? 0;
-
-        bool appendOnly =
-            old is not null && view is not null &&
-            ReferenceEquals(old.File, view.File) &&
-            old.Generation == view.Generation &&
-            old.FilterId == view.FilterId &&
-            !old.HasProvisional &&
-            newCount >= oldCount &&
-            newCount - oldCount <= MaxIncrementalAdds;
-
-        _view = view;
-        _count = newCount;
-
-        if (appendOnly)
-        {
-            if (newCount == oldCount)
-            {
-                return false;
-            }
-
-            for (int i = oldCount; i < newCount; i++)
-            {
-                CollectionChanged?.Invoke(this, new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, GetRow(i), i));
-            }
-
-            RaiseCountChanged();
-            return false;
-        }
-
-        _cache.Clear();
-        CollectionChanged?.Invoke(this, new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
-        RaiseCountChanged();
-        return true;
-    }
-
-    /// <summary>Finds where an entry sits in the current view, or -1 if the filter hides it.</summary>
-    public int ViewIndexOfEntry(int entryIndex)
-    {
-        ViewSnapshot? view = _view;
-        if (view is null || entryIndex < 0)
+        if (Single < 0 || !ReferenceEquals(Sources[Single], source))
         {
             return -1;
         }
 
-        if (view.Matches is null)
+        if (Matches is null)
         {
-            return entryIndex < _count ? entryIndex : -1;
+            return entry < Count ? entry : -1;
         }
 
         int low = 0;
-        int high = view.MatchCount - 1;
+        int high = MatchCount - 1;
         while (low <= high)
         {
             int mid = low + ((high - low) / 2);
-            int value = view.Matches[mid];
-            if (value == entryIndex)
+            int value = Matches[mid];
+            if (value == entry)
             {
                 return mid;
             }
 
-            if (value < entryIndex)
+            if (value < entry)
             {
                 low = mid + 1;
             }
@@ -221,133 +160,101 @@ internal sealed class RowList : IList, INotifyCollectionChanged, INotifyProperty
             }
         }
 
-        int tail = Array.IndexOf(view.TailMatches, entryIndex);
-        return tail < 0 ? -1 : view.MatchCount + tail;
-    }
-
-    public int IndexOf(object? value) =>
-        value is LogRow row && _view is not null && row.Generation == _view.Generation
-            ? ViewIndexOfEntry(row.Index)
-            : -1;
-
-    public bool Contains(object? value) => IndexOf(value) >= 0;
-
-    public IEnumerator GetEnumerator()
-    {
-        for (int i = 0; i < _count; i++)
-        {
-            yield return GetRow(i);
-        }
-    }
-
-    public void CopyTo(Array array, int index)
-    {
-        for (int i = 0; i < _count; i++)
-        {
-            array.SetValue(GetRow(i), index + i);
-        }
-    }
-
-    public int Add(object? value) => throw new NotSupportedException();
-
-    public void Clear() => throw new NotSupportedException();
-
-    public void Insert(int index, object? value) => throw new NotSupportedException();
-
-    public void Remove(object? value) => throw new NotSupportedException();
-
-    public void RemoveAt(int index) => throw new NotSupportedException();
-
-    private LogRow GetRow(int viewIndex)
-    {
-        ViewSnapshot? view = _view;
-        ArgumentOutOfRangeException.ThrowIfNegative(viewIndex);
-        if (view is null || viewIndex >= _count)
-        {
-            throw new ArgumentOutOfRangeException(nameof(viewIndex));
-        }
-
-        int entryIndex = view.Matches is null
-            ? viewIndex
-            : viewIndex < view.MatchCount ? view.Matches[viewIndex] : view.TailMatches[viewIndex - view.MatchCount];
-
-        if (_cache.TryGetValue(entryIndex, out LogRow? row))
-        {
-            return row;
-        }
-
-        LogEntry entry;
-        try
-        {
-            entry = view.File.GetEntry(entryIndex);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException or ArgumentOutOfRangeException or InvalidOperationException)
-        {
-            // The file changed or went away underneath us. Show an empty row rather than fail;
-            // the next refresh will put things right.
-            entry = new LogEntry { Message = string.Empty };
-        }
-
-        row = new LogRow(entryIndex, view.Generation, entry);
-        if (_cache.Count >= MaxCachedRows)
-        {
-            _cache.Clear();
-        }
-
-        _cache[entryIndex] = row;
-        return row;
-    }
-
-    private void RaiseCountChanged()
-    {
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Count)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs("Item[]"));
+        int tail = Array.IndexOf(Tail, entry);
+        return tail < 0 ? -1 : MatchCount + tail;
     }
 }
 
+/// <summary>What a tab should currently show, produced by its background worker.</summary>
+internal sealed record ViewSnapshot(
+    ViewMap Map,
+    int Total,
+    bool Filtered,
+    bool Scanning,
+    bool Provisional,
+    bool Structured,
+    byte[] Strip)
+{
+    public LogSource[] Sources => Map.Sources;
+
+    public int Count => Map.Count;
+}
+
 /// <summary>
-/// An open log and the background work that goes with it: opening and indexing the file,
-/// watching it for new entries, and filtering. None of it runs on the UI thread, so typing in
-/// the filter box or opening a huge file never makes the window stutter.
+/// The contents of one tab and the background work that goes with it: opening and indexing its
+/// files, watching them for new entries, merging them by time and filtering. None of it runs on
+/// the UI thread, so typing a filter or opening a huge file never makes the window stutter.
 /// </summary>
 internal sealed class LogDocument : IDisposable
 {
+    public const int StripBuckets = 256;
+
+    private const int SummaryBatch = 250_000;
     private const int FilterBatch = 50_000;
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(400);
 
     private readonly Dispatcher _dispatcher;
     private readonly Action<LogDocument, ViewSnapshot> _onView;
-    private readonly Action<LogDocument, string> _onFailed;
     private readonly CancellationTokenSource _stop = new();
     private readonly SemaphoreSlim _wake = new(0);
-    private volatile FilterRequest _request;
+    private readonly ConcurrentQueue<Action> _commands = new();
+    private readonly List<LogSource> _sources = [];
+    private int _nextSourceId;
 
-    public LogDocument(
-        string path,
-        string filter,
-        Dispatcher dispatcher,
-        Action<LogDocument, ViewSnapshot> onView,
-        Action<LogDocument, string> onFailed)
+    // Worker state.
+    private LogFilter _filter = LogFilter.Empty;
+    private int _filterId;
+    private string _mapKey = string.Empty;
+    private int _mapId;
+    private ChunkedList<long>? _order;
+    private long _lastMergedTime;
+    private ViewSnapshot? _last;
+    private byte[] _strip = [];
+    private (int MapId, int Count, long Summarised) _stripFor = (-1, -1, -1);
+
+    public LogDocument(Dispatcher dispatcher, Action<LogDocument, ViewSnapshot> onView)
     {
-        Path = path;
-        _request = new FilterRequest(filter, 0);
         _dispatcher = dispatcher;
         _onView = onView;
-        _onFailed = onFailed;
         _ = Task.Run(RunAsync);
     }
 
-    public string Path { get; }
-
-    public void SetFilter(string text)
+    /// <summary>Adds a file to the tab. Returns the existing source if it is already there.</summary>
+    public LogSource? AddSource(string path, IReadOnlyCollection<LogSource> existing)
     {
-        FilterRequest current = _request;
-        if (current.Text != text)
+        if (existing.Any(s => string.Equals(s.Path, path, StringComparison.OrdinalIgnoreCase)))
         {
-            _request = new FilterRequest(text, current.Id + 1);
-            _wake.Release();
+            return null;
         }
+
+        var source = new LogSource(Interlocked.Increment(ref _nextSourceId), path);
+        Post(() => _sources.Add(source));
+        return source;
     }
+
+    public void RemoveSource(LogSource source) => Post(() =>
+    {
+        if (_sources.Remove(source))
+        {
+            source.File?.Dispose();
+            source.File = null;
+        }
+    });
+
+    public void SetVisible(LogSource source, bool visible) => Post(() => source.Visible = visible);
+
+    public void SetFilter(LogFilter filter) => Post(() =>
+    {
+        if (!filter.SameAs(_filter))
+        {
+            _filter = filter;
+            _filterId++;
+            foreach (LogSource source in _sources)
+            {
+                source.ResetMatches();
+            }
+        }
+    });
 
     public void Dispose()
     {
@@ -355,131 +262,417 @@ internal sealed class LogDocument : IDisposable
         _wake.Release();
     }
 
-    private async Task RunAsync()
+    /// <summary>
+    /// Looks for the next or previous row containing <paramref name="text"/>, starting after
+    /// <paramref name="from"/> and wrapping round. Returns -1 if nothing matches.
+    /// </summary>
+    public static int Find(ViewSnapshot view, string text, int from, bool forward, CancellationToken cancellation)
     {
-        LogFile file;
-        try
+        int count = view.Count;
+        if (count == 0 || text.Length == 0)
         {
-            file = LogFile.Open(Path);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or System.Security.SecurityException)
-        {
-            _ = _dispatcher.BeginInvoke(() => _onFailed(this, ex.Message));
-            return;
+            return -1;
         }
 
-        using (file)
-        {
-            FilterState state = new(_request, file.Generation);
-            ViewSnapshot? last = null;
-            bool structured = false;
-            int structureSampled = 0;
+        LogFilter filter = LogFilter.Containing(text);
+        ViewMap map = view.Map;
+        const int Chunk = 20_000;
 
-            while (!_stop.IsCancellationRequested)
+        // Search the rows after (or before) the start first, then wrap round to the rest.
+        (int Start, int End)[] ranges = forward
+            ? [(from + 1, count), (0, Math.Min(from + 1, count))]
+            : [(0, Math.Max(from, 0)), (Math.Max(from, 0), count)];
+
+        foreach ((int rangeStart, int rangeEnd) in ranges)
+        {
+            for (int done = 0; done < rangeEnd - rangeStart; done += Chunk)
             {
-                try
+                cancellation.ThrowIfCancellationRequested();
+                int a = forward ? rangeStart + done : Math.Max(rangeStart, rangeEnd - done - Chunk);
+                int b = forward ? Math.Min(rangeEnd, a + Chunk) : rangeEnd - done;
+                int found = -1;
+
+                if (map.Order is null && map.Matches is null)
                 {
-                    file.Refresh();
-
-                    FilterRequest request = _request;
-                    if (state.Id != request.Id || state.Generation != file.Generation)
+                    // Rows are entries, so a whole block can be searched in one pass over the file.
+                    map.Sources[map.Single].File?.FindMatches(filter, a, b, i =>
                     {
-                        if (state.Generation != file.Generation)
+                        if (forward ? found < 0 : true)
                         {
-                            structured = false;
-                            structureSampled = 0;
+                            found = i;
                         }
-
-                        state = new FilterState(request, file.Generation);
-                    }
-
-                    int stable = file.StableCount;
-                    int total = file.Count;
-
-                    if (!structured && structureSampled < 200 && total > structureSampled)
+                    });
+                }
+                else
+                {
+                    for (int i = forward ? a : b - 1; forward ? i < b : i >= a; i += forward ? 1 : -1)
                     {
-                        int end = Math.Min(total, 200);
-                        for (int i = structureSampled; i < end && !structured; i++)
+                        (LogSource source, int entry) = map.Resolve(i);
+                        if (source.File?.IsMatch(filter, entry) == true)
                         {
-                            structured = file.GetEntry(i).Format != LogEntryFormat.Plain;
+                            found = i;
+                            break;
                         }
-
-                        structureSampled = end;
-                    }
-
-                    if (state.Text.Length == 0)
-                    {
-                        Publish(new ViewSnapshot(file, state.Generation, state.Id, state.Text, null, 0, [], total, total > stable, false, structured));
-                    }
-                    else
-                    {
-                        bool superseded = false;
-                        while (state.ScannedTo < stable && !_stop.IsCancellationRequested)
-                        {
-                            int end = Math.Min(stable, state.ScannedTo + FilterBatch);
-                            file.FindMatches(state.Text, state.ScannedTo, end, state.Matches.Add);
-                            state.ScannedTo = end;
-
-                            if (_request.Id != state.Id)
-                            {
-                                superseded = true;
-                                break;
-                            }
-
-                            if (end < stable)
-                            {
-                                Publish(new ViewSnapshot(file, state.Generation, state.Id, state.Text, state.Matches, state.Matches.Count, [], total, false, true, structured));
-                            }
-                        }
-
-                        if (superseded)
-                        {
-                            continue;
-                        }
-
-                        var tail = new List<int>();
-                        file.FindMatches(state.Text, stable, total, tail.Add);
-                        Publish(new ViewSnapshot(file, state.Generation, state.Id, state.Text, state.Matches, state.Matches.Count, [.. tail], total, tail.Count > 0, false, structured));
                     }
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    // A network blip or a locked file: try again on the next pass.
-                }
 
-                try
+                if (found >= 0)
                 {
-                    await _wake.WaitAsync(PollInterval, _stop.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    break;
+                    return found;
                 }
             }
+        }
 
-            void Publish(ViewSnapshot view)
+        return -1;
+    }
+
+    private void Post(Action command)
+    {
+        _commands.Enqueue(command);
+        _wake.Release();
+    }
+
+    private async Task RunAsync()
+    {
+        try
+        {
+            while (!_stop.IsCancellationRequested)
             {
-                if (!view.SameAs(last))
+                while (_commands.TryDequeue(out Action? command))
                 {
-                    last = view;
-                    _ = _dispatcher.BeginInvoke(() => _onView(this, view));
+                    command();
                 }
+
+                bool moreWork = false;
+                foreach (LogSource source in _sources)
+                {
+                    try
+                    {
+                        moreWork |= Advance(source);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        // A network blip or a locked file: try again on the next pass.
+                    }
+                }
+
+                Publish(BuildView());
+
+                if (!moreWork && _commands.IsEmpty)
+                {
+                    try
+                    {
+                        await _wake.WaitAsync(PollInterval, _stop.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+        finally
+        {
+            foreach (LogSource source in _sources)
+            {
+                source.File?.Dispose();
             }
         }
     }
 
-    private sealed record FilterRequest(string Text, int Id);
-
-    private sealed class FilterState(FilterRequest request, int generation)
+    /// <summary>Does one slice of work on a file. Returns true if there is more to do straight away.</summary>
+    private bool Advance(LogSource source)
     {
-        public string Text { get; } = request.Text;
+        if (source.File is null)
+        {
+            if (source.Error is not null)
+            {
+                return false;
+            }
 
-        public int Id { get; } = request.Id;
+            try
+            {
+                source.File = LogFile.Open(source.Path);
+                source.Generation = source.File.Generation;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or System.Security.SecurityException)
+            {
+                source.Error = ex.Message;
+                return false;
+            }
+        }
 
-        public int Generation { get; } = generation;
+        LogFile file = source.File;
+        file.Refresh();
 
-        public ChunkedList<int> Matches { get; } = new();
+        if (source.Generation != file.Generation)
+        {
+            // The file was truncated or replaced, so everything learned about it is out of date.
+            source.Generation = file.Generation;
+            source.ResetProgress();
+            source.Structured = false;
+            source.StructureSampled = 0;
+            _mapKey = string.Empty;
+        }
 
-        public int ScannedTo { get; set; }
+        int stable = file.StableCount;
+        int total = file.Count;
+
+        if (!source.Structured && source.StructureSampled < 200 && total > source.StructureSampled)
+        {
+            int end = Math.Min(total, 200);
+            for (int i = source.StructureSampled; i < end && !source.Structured; i++)
+            {
+                source.Structured = file.GetEntry(i).Format != LogEntryFormat.Plain;
+            }
+
+            source.StructureSampled = end;
+        }
+
+        bool more = false;
+        if (source.Times.Count < stable)
+        {
+            int end = Math.Min(stable, source.Times.Count + SummaryBatch);
+            file.ReadSummaries(source.Times.Count, end, (_, ticks, severity) =>
+            {
+                long time = Math.Max(ticks, source.LastTime);
+                source.LastTime = time;
+                source.Times.Add(time);
+                source.Severities.Add((byte)severity);
+            });
+            more |= source.Times.Count < stable;
+        }
+
+        if (!_filter.IsEmpty && source.ScannedTo < stable)
+        {
+            int end = Math.Min(stable, source.ScannedTo + FilterBatch);
+            file.FindMatches(_filter, source.ScannedTo, end, source.Matches.Add);
+            source.ScannedTo = end;
+            more |= end < stable;
+        }
+
+        return more;
+    }
+
+    private ViewSnapshot BuildView()
+    {
+        LogSource[] sources = [.. _sources];
+        var visible = new List<int>();
+        int total = 0;
+        bool structured = false;
+        for (int i = 0; i < sources.Length; i++)
+        {
+            if (sources[i].File is LogFile file && sources[i].Visible)
+            {
+                visible.Add(i);
+                total += file.Count;
+                structured |= sources[i].Structured;
+            }
+        }
+
+        bool filtered = !_filter.IsEmpty;
+        string key = string.Join(',', visible.Select(i => $"{sources[i].Id}:{sources[i].Generation}")) + $"|{_filterId}";
+        if (key != _mapKey)
+        {
+            _mapKey = key;
+            _mapId++;
+            _order = null;
+        }
+
+        ViewMap map;
+        bool scanning = false;
+        bool provisional = false;
+
+        if (visible.Count == 0)
+        {
+            map = new ViewMap { Id = _mapId, Sources = sources };
+        }
+        else if (visible.Count == 1)
+        {
+            LogSource source = sources[visible[0]];
+            LogFile file = source.File!;
+            int stable = file.StableCount;
+            if (!filtered)
+            {
+                provisional = total > stable;
+                map = new ViewMap { Id = _mapId, Sources = sources, Single = visible[0], Count = total };
+            }
+            else
+            {
+                scanning = source.ScannedTo < stable;
+                var tail = new List<int>();
+                if (!scanning)
+                {
+                    file.FindMatches(_filter, stable, total, tail.Add);
+                }
+
+                provisional = tail.Count > 0;
+                int matchCount = source.Matches.Count;
+                map = new ViewMap
+                {
+                    Id = _mapId,
+                    Sources = sources,
+                    Single = visible[0],
+                    Matches = source.Matches,
+                    MatchCount = matchCount,
+                    Tail = [.. tail],
+                    Count = matchCount + tail.Count,
+                };
+            }
+        }
+        else
+        {
+            if (_order is null)
+            {
+                StartMerge(sources, visible);
+            }
+
+            if (!Merge(sources, visible, filtered))
+            {
+                // Entries arrived that belong before rows already merged: start again in order.
+                _mapId++;
+                StartMerge(sources, visible);
+                Merge(sources, visible, filtered);
+            }
+
+            foreach (int i in visible)
+            {
+                LogSource source = sources[i];
+                scanning |= source.Times.Count < source.File!.StableCount || (filtered && source.ScannedTo < source.File.StableCount);
+            }
+
+            map = new ViewMap { Id = _mapId, Sources = sources, Order = _order, Count = _order!.Count };
+        }
+
+        return new ViewSnapshot(map, total, filtered, scanning, provisional, structured, BuildStrip(map));
+    }
+
+    private void StartMerge(LogSource[] sources, List<int> visible)
+    {
+        _order = new ChunkedList<long>();
+        _lastMergedTime = long.MinValue;
+        foreach (int i in visible)
+        {
+            sources[i].MergedTo = 0;
+        }
+    }
+
+    /// <summary>
+    /// Continues merging the visible files by time. Returns false if an entry turned up that
+    /// should have come before rows already merged.
+    /// </summary>
+    private bool Merge(LogSource[] sources, List<int> visible, bool filtered)
+    {
+        while (true)
+        {
+            int best = -1;
+            int bestEntry = 0;
+            long bestTime = long.MaxValue;
+            foreach (int i in visible)
+            {
+                LogSource source = sources[i];
+                int entry;
+                if (filtered)
+                {
+                    if (source.MergedTo >= source.Matches.Count)
+                    {
+                        continue;
+                    }
+
+                    entry = source.Matches[source.MergedTo];
+                }
+                else
+                {
+                    entry = source.MergedTo;
+                }
+
+                if (entry >= source.Times.Count)
+                {
+                    continue;
+                }
+
+                long time = source.Times[entry];
+                if (time < bestTime)
+                {
+                    best = i;
+                    bestEntry = entry;
+                    bestTime = time;
+                }
+            }
+
+            if (best < 0)
+            {
+                return true;
+            }
+
+            if (bestTime < _lastMergedTime)
+            {
+                return false;
+            }
+
+            _order!.Add(ViewMap.Pack(best, bestEntry));
+            sources[best].MergedTo++;
+            _lastMergedTime = bestTime;
+        }
+    }
+
+    /// <summary>Summarises where the warnings and errors are, for the strip beside the scroll bar.</summary>
+    private byte[] BuildStrip(ViewMap map)
+    {
+        long summarised = 0;
+        foreach (LogSource source in map.Sources)
+        {
+            summarised += source.Severities.Count;
+        }
+
+        if (_stripFor == (map.Id, map.Count, summarised))
+        {
+            return _strip;
+        }
+
+        var strip = new byte[StripBuckets];
+        int count = map.Count;
+        for (int i = 0; i < count; i++)
+        {
+            (LogSource source, int entry) = map.Resolve(i);
+            if (entry < source.Severities.Count)
+            {
+                byte severity = source.Severities[entry];
+                if (severity != 0)
+                {
+                    int bucket = (int)((long)i * StripBuckets / count);
+                    if (severity > strip[bucket])
+                    {
+                        strip[bucket] = severity;
+                    }
+                }
+            }
+        }
+
+        _strip = strip;
+        _stripFor = (map.Id, map.Count, summarised);
+        return strip;
+    }
+
+    private void Publish(ViewSnapshot view)
+    {
+        ViewSnapshot? last = _last;
+        bool same = last is not null &&
+            last.Map.Id == view.Map.Id &&
+            last.Count == view.Count &&
+            last.Total == view.Total &&
+            last.Scanning == view.Scanning &&
+            last.Provisional == view.Provisional &&
+            last.Structured == view.Structured &&
+            ReferenceEquals(last.Strip, view.Strip) &&
+            last.Sources.SequenceEqual(view.Sources) &&
+            last.Sources.Select(s => s.Error).SequenceEqual(view.Sources.Select(s => s.Error)) &&
+            last.Map.Tail.AsSpan().SequenceEqual(view.Map.Tail);
+
+        if (!same)
+        {
+            _last = view;
+            _ = _dispatcher.BeginInvoke(() => _onView(this, view));
+        }
     }
 }

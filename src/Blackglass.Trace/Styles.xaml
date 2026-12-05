@@ -277,6 +277,47 @@
         </Style.Triggers>
     </Style>
 
+    <Style TargetType="CheckBox">
+        <Setter Property="Foreground" Value="{DynamicResource Text}" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="CheckBox">
+                    <Border Background="Transparent" Padding="2">
+                        <Border x:Name="Box" Width="14" Height="14" CornerRadius="2" BorderThickness="1"
+                                BorderBrush="{DynamicResource TextDim}" Background="{DynamicResource InputBg}">
+                            <Path x:Name="Tick" Data="M3,7 L6,10 L11,3.5" Stroke="White" StrokeThickness="1.6" Visibility="Collapsed" />
+                        </Border>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Box" Property="Background" Value="{DynamicResource Accent}" />
+                            <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Accent}" />
+                            <Setter TargetName="Tick" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Accent}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="PaneHeader" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{DynamicResource TextDim}" />
+        <Setter Property="Margin" Value="8,6,8,4" />
+    </Style>
+
+    <!-- A small borderless button for close and similar actions inside lists. -->
+    <Style x:Key="GlyphButton" TargetType="Button" BasedOn="{StaticResource FlatButton}">
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="5,0" />
+        <Setter Property="MinHeight" Value="18" />
+        <Setter Property="Foreground" Value="{DynamicResource TextDim}" />
+    </Style>
+
     <Style x:Key="CellText" TargetType="TextBlock">
         <Setter Property="TextTrimming" Value="CharacterEllipsis" />
         <Setter Property="VerticalAlignment" Value="Center" />
