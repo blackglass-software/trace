@@ -301,6 +301,45 @@ public sealed class LogFileFilterTests : IDisposable
     }
 
     [Fact]
+    public void Filters_on_a_named_column()
+    {
+        using LogFile file = Open();
+
+        // "content" is a component here, and "policy" is both a component and a word in a message.
+        Assert.Equal([0, 1], Find(file, Terms(new FilterTerm("CONTENT", FilterField.Component))));
+        Assert.Equal([], Find(file, Terms(new FilterTerm("conten", FilterField.Component))));
+        Assert.Equal([3], Find(file, Terms(new FilterTerm("policy", FilterField.Message))));
+        Assert.Equal([], Find(file, Terms(new FilterTerm("content", FilterField.Message))));
+        Assert.Equal([4], Find(file, Terms(new FilterTerm("exec", FilterField.Component))));
+        Assert.Equal([0, 1, 3, 4], Find(file, Terms(new FilterTerm("1", FilterField.Thread))));
+        Assert.Equal([2, 3, 4], Find(file, new LogFilter([], [], [new FilterTerm("Content", FilterField.Component)])));
+
+        static LogFilter Terms(FilterTerm term) => new([term], [], []);
+    }
+
+    [Fact]
+    public void Indexes_a_large_file_a_slice_at_a_time()
+    {
+        File.WriteAllText(_path, string.Concat(Enumerable.Range(0, 20_000).Select(i => Entry($"entry {i} of a long file", "Content", 1, "09:00:00"))) + "<![LOG[half");
+
+        using LogFile file = LogFile.Open(_path, indexBudget: 1024 * 1024);
+        Assert.False(file.CaughtUp);
+        Assert.InRange(file.Count, 1, 19_999);
+        Assert.Equal(file.Count, file.StableCount);
+
+        int passes = 0;
+        while (!file.CaughtUp && passes++ < 100)
+        {
+            file.Refresh(1024 * 1024);
+        }
+
+        Assert.True(file.CaughtUp);
+        Assert.Equal(20_000, file.StableCount);
+        Assert.Equal(20_001, file.Count);
+        Assert.Equal(new FileInfo(_path).Length, file.Length);
+    }
+
+    [Fact]
     public void Tests_a_single_entry()
     {
         using LogFile file = Open();

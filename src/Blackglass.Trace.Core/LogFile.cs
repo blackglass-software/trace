@@ -33,6 +33,8 @@ public sealed class LogFile : IDisposable
     private LogTextDecoder? _decoder;
     private LogEntryScanner? _scanner;
     private long _committedTo;
+    private long _length;
+    private bool _caughtUp = true;
     private int _generation;
     private bool _disposed;
 
@@ -58,6 +60,12 @@ public sealed class LogFile : IDisposable
     /// </summary>
     public int Generation => Volatile.Read(ref _generation);
 
+    /// <summary>The size of the file when it was last looked at.</summary>
+    public long Length => Volatile.Read(ref _length);
+
+    /// <summary>False while part of the file is still waiting to be indexed.</summary>
+    public bool CaughtUp => Volatile.Read(ref _caughtUp);
+
     /// <summary>The number of bytes of the file that have been indexed so far.</summary>
     public long IndexedLength => Volatile.Read(ref _committedTo);
 
@@ -66,7 +74,11 @@ public sealed class LogFile : IDisposable
     /// <param name="ansiFallback">
     /// The encoding to use for text that is not valid UTF-8. Defaults to the system ANSI code page.
     /// </param>
-    public static LogFile Open(string path, Encoding? ansiFallback = null)
+    /// <param name="indexBudget">
+    /// The most bytes to index before returning. Call <see cref="Refresh"/> for the rest, so a
+    /// very large file can show its first entries straight away.
+    /// </param>
+    public static LogFile Open(string path, Encoding? ansiFallback = null, long indexBudget = long.MaxValue)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
 
@@ -80,7 +92,7 @@ public sealed class LogFile : IDisposable
         var file = new LogFile(fullPath, handle, ansiFallback);
         try
         {
-            file.Refresh();
+            file.Refresh(indexBudget);
         }
         catch
         {
@@ -94,14 +106,16 @@ public sealed class LogFile : IDisposable
     /// <summary>
     /// Indexes anything written to the file since the last call.
     /// </summary>
+    /// <param name="budget">The most bytes to index in this call. <see cref="CaughtUp"/> says whether more remain.</param>
     /// <returns>True if the set of entries changed.</returns>
-    public bool Refresh()
+    public bool Refresh(long budget = long.MaxValue)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
         lock (_refreshGate)
         {
             long length = RandomAccess.GetLength(_handle);
+            Volatile.Write(ref _length, length);
             int countBefore = Count;
             int generationBefore = _generation;
             EntryPosition[] tailBefore = _tail;
@@ -128,7 +142,8 @@ public sealed class LogFile : IDisposable
             {
                 long pos = _committedTo;
                 int filled = 0;
-                while (pos + filled < length)
+                long stopAt = budget >= long.MaxValue - pos ? long.MaxValue : pos + budget;
+                while (pos + filled < length && pos < stopAt)
                 {
                     if (filled == buffer.Length)
                     {
@@ -165,8 +180,10 @@ public sealed class LogFile : IDisposable
 
                 // Whatever is left is an unfinished last line or entry. Show it as it stands, but
                 // do not commit it: the next refresh reads it again in case more was written.
+                bool caughtUp = pos + filled >= length;
+                Volatile.Write(ref _caughtUp, caughtUp);
                 EntryPosition[] tail = [];
-                if (filled > 0)
+                if (filled > 0 && caughtUp)
                 {
                     _found.Clear();
                     scanner.Scan(buffer.AsSpan(0, filled), isFinal: true, _found);

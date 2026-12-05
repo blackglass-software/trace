@@ -12,6 +12,10 @@ internal sealed class SavedFilter
 {
     public string Text { get; set; } = string.Empty;
 
+    /// <summary>The column the text is matched against.</summary>
+    public Blackglass.Trace.Core.FilterField Field { get; set; }
+
+
     /// <summary>True to hide matching entries, false to show only matching entries.</summary>
     public bool Hide { get; set; }
 

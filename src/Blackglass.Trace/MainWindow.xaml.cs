@@ -5,6 +5,8 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Shapes;
+
 using System.Windows.Threading;
 using Blackglass.Trace.Core;
 
@@ -20,6 +22,8 @@ public partial class MainWindow : Window
     private LogTabView? _dragTab;
     private Point _dragStart;
     private bool _dragging;
+    private double _dragX;
+    private LogTabView? _mergeTarget;
 
     internal MainWindow(Settings settings, IReadOnlyList<string> pathsToOpen)
     {
@@ -39,9 +43,12 @@ public partial class MainWindow : Window
             }
         };
 
-        // Escape closes whichever menu is open.
+        // Pressing or letting go of Ctrl part-way through dragging a tab switches between
+        // moving it and merging it, and Escape abandons the drag.
+        PreviewKeyUp += (_, e) => OnDragKey(e);
         PreviewKeyDown += (_, e) =>
         {
+            OnDragKey(e);
             if (e.Key == Key.Escape && (MenuPopup.IsOpen || RecentPopup.IsOpen))
             {
                 MenuPopup.IsOpen = false;
@@ -122,7 +129,7 @@ public partial class MainWindow : Window
             string fullPath;
             try
             {
-                fullPath = Path.GetFullPath(path);
+                fullPath = System.IO.Path.GetFullPath(path);
             }
             catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException)
             {
@@ -172,6 +179,7 @@ public partial class MainWindow : Window
                 ShowDetails();
             }
         };
+        tab.RowMenuRequested += row => ShowRowMenu(tab, row);
         _tabs.Add(tab);
         ViewHost.Children.Add(tab);
         ApplyFilter(tab);
@@ -244,6 +252,8 @@ public partial class MainWindow : Window
 
         RebuildTabStrip();
         RebuildFileList();
+        RebuildFilterList();
+        RebuildSeverityToggles();
         ShowDetails();
         ShowStatus();
     }
@@ -279,6 +289,17 @@ public partial class MainWindow : Window
             };
             header.SetResourceReference(Border.BackgroundProperty, active ? "TabActive" : "Surface");
             header.SetResourceReference(Border.BorderBrushProperty, active ? "Accent" : "Border");
+            if (ReferenceEquals(tab, _mergeTarget))
+            {
+                // The tab that a Ctrl+drag would merge into, if the button were let go now.
+                header.BorderThickness = new Thickness(2);
+                header.SetResourceReference(Border.BackgroundProperty, "RowSelected");
+                header.SetResourceReference(Border.BorderBrushProperty, "Accent");
+            }
+            else if (_mergeTarget is not null && ReferenceEquals(tab, _dragTab))
+            {
+                header.Opacity = 0.5;
+            }
             if (!active)
             {
                 title.SetResourceReference(TextBlock.ForegroundProperty, "TextDim");
@@ -397,16 +418,68 @@ public partial class MainWindow : Window
             return;
         }
 
-        double x = e.GetPosition(TabStrip).X;
+        Point position = e.GetPosition(TabStrip);
         if (!_dragging)
         {
-            if (Math.Abs(x - _dragStart.X) < 6)
+            if (Math.Abs(position.X - _dragStart.X) < 6)
             {
                 return;
             }
 
             _dragging = true;
             TabStrip.CaptureMouse();
+        }
+
+        // Well above or below the strip counts as an empty spot: nothing to merge into.
+        _dragX = position.Y < -20 || position.Y > TabStrip.ActualHeight + 20 ? double.NaN : position.X;
+        UpdateTabDrag();
+    }
+
+    /// <summary>
+    /// Moves the dragged tab past its neighbours, or with Ctrl held marks the tab under the
+    /// pointer as the one it will be merged into.
+    /// </summary>
+    private void UpdateTabDrag()
+    {
+        if (!_dragging || _dragTab is null || TabStrip.Children.Count != _tabs.Count)
+        {
+            return;
+        }
+
+        double x = _dragX;
+        bool merge = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
+        LogTabView? target = null;
+        if (merge && !double.IsNaN(x))
+        {
+            for (int i = 0; i < _tabs.Count; i++)
+            {
+                var child = (FrameworkElement)TabStrip.Children[i];
+                double left = child.TranslatePoint(default, TabStrip).X;
+                if (x >= left && x < left + child.ActualWidth && !ReferenceEquals(_tabs[i], _dragTab))
+                {
+                    target = _tabs[i];
+                }
+            }
+        }
+
+        if (!ReferenceEquals(target, _mergeTarget))
+        {
+            _mergeTarget = target;
+            RebuildTabStrip();
+            TabStrip.UpdateLayout();
+            if (target is null)
+            {
+                ShowStatus();
+            }
+            else
+            {
+                StatusText.Text = $"Let go to merge {_dragTab.Title} into {target.Title}";
+            }
+        }
+
+        if (merge || double.IsNaN(x))
+        {
+            return;
         }
 
         int index = _tabs.IndexOf(_dragTab);
@@ -433,21 +506,49 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnTabStripMouseUp(object sender, MouseButtonEventArgs e) => EndTabDrag();
+    private void OnTabStripMouseUp(object sender, MouseButtonEventArgs e) => EndTabDrag(merge: true);
 
-    private void OnTabStripLostCapture(object sender, MouseEventArgs e)
+    private void OnTabStripLostCapture(object sender, MouseEventArgs e) => EndTabDrag(merge: false);
+
+    private void OnDragKey(KeyEventArgs e)
     {
-        _dragging = false;
-        _dragTab = null;
+        if (!_dragging)
+        {
+            return;
+        }
+
+        if (e.Key == Key.Escape)
+        {
+            EndTabDrag(merge: false);
+            e.Handled = true;
+        }
+        else if (e.Key is Key.LeftCtrl or Key.RightCtrl)
+        {
+            _ = Dispatcher.BeginInvoke(UpdateTabDrag);
+        }
     }
 
-    private void EndTabDrag()
+    private void EndTabDrag(bool merge)
     {
+        LogTabView? from = _dragTab;
+        LogTabView? into = _mergeTarget;
+        bool wasDragging = _dragging;
         _dragTab = null;
-        if (_dragging)
+        _mergeTarget = null;
+        _dragging = false;
+        if (wasDragging)
         {
-            _dragging = false;
             TabStrip.ReleaseMouseCapture();
+        }
+
+        if (merge && wasDragging && from is not null && into is not null && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+        {
+            MergeTabs(from, into);
+        }
+        else if (into is not null)
+        {
+            RebuildTabStrip();
+            ShowStatus();
         }
     }
 
@@ -510,10 +611,19 @@ public partial class MainWindow : Window
     private void RebuildFilterList()
     {
         FilterList.Children.Clear();
+
+        // A time range belongs to the tab it was set in, and is not remembered.
+        if (_active is LogTabView tab)
+        {
+            AddTimeRow(tab, "From", tab.From, () => tab.From = null);
+            AddTimeRow(tab, "Up to", tab.To, () => tab.To = null);
+        }
+
         foreach (SavedFilter filter in _settings.Filters)
         {
+            string label = Describe(filter);
             var box = new CheckBox { IsChecked = filter.Enabled };
-            AutomationProperties.SetName(box, $"Use filter {filter.Text}");
+            AutomationProperties.SetName(box, $"Use filter {label}");
             RoutedEventHandler toggled = (_, _) =>
             {
                 filter.Enabled = box.IsChecked == true;
@@ -538,10 +648,10 @@ public partial class MainWindow : Window
                 FiltersChanged();
             };
 
-            var text = new TextBlock { Text = filter.Text, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 0, 0) };
+            var text = new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 0, 0) };
 
             var remove = new Button { Style = (Style)FindResource("GlyphButton"), Content = "✕", FontSize = 9, ToolTip = "Remove this filter" };
-            AutomationProperties.SetName(remove, $"Remove filter {filter.Text}");
+            AutomationProperties.SetName(remove, $"Remove filter {label}");
             remove.Click += (_, _) =>
             {
                 _settings.Filters.Remove(filter);
@@ -553,8 +663,159 @@ public partial class MainWindow : Window
             DockPanel.SetDock(mode, Dock.Left);
             middle.Children.Add(mode);
             middle.Children.Add(text);
-            FilterList.Children.Add(ListRow(box, middle, remove, filter.Text));
+            FilterList.Children.Add(ListRow(box, middle, remove, label));
         }
+    }
+
+    private static string Describe(SavedFilter filter) => filter.Field switch
+    {
+        FilterField.Component => $"Component: {filter.Text}",
+        FilterField.Thread => $"Thread: {filter.Text}",
+        _ => filter.Text,
+    };
+
+    private void AddTimeRow(LogTabView tab, string label, DateTime? time, Action clear)
+    {
+        if (time is not DateTime value)
+        {
+            return;
+        }
+
+        string text = string.Create(CultureInfo.CurrentCulture, $"{label} {value:d} {value:HH:mm:ss.fff}");
+        var name = new TextBlock { Text = text, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(22, 0, 0, 0) };
+        var remove = new Button { Style = (Style)FindResource("GlyphButton"), Content = "✕", FontSize = 9, ToolTip = "Remove this time limit" };
+        AutomationProperties.SetName(remove, $"Remove {text}");
+        remove.Click += (_, _) =>
+        {
+            clear();
+            ApplyFilter(tab);
+            RebuildFilterList();
+        };
+        FilterList.Children.Add(ListRow(new Border(), name, remove, text));
+    }
+
+    /// <summary>Three switches beside the Filters heading: information, warnings and errors.</summary>
+    private void RebuildSeverityToggles()
+    {
+        SeverityToggles.Children.Clear();
+        LogTabView? tab = _active;
+        if (tab is null)
+        {
+            return;
+        }
+
+        foreach ((LogSeverity severity, string name) in new[] { (LogSeverity.Info, "information"), (LogSeverity.Warning, "warnings"), (LogSeverity.Error, "errors") })
+        {
+            int bit = 1 << (int)severity;
+            bool on = (tab.Severities & bit) != 0;
+            var button = new Button
+            {
+                Style = (Style)FindResource("GlyphButton"),
+                Content = SeverityIcon(severity),
+                Padding = new Thickness(4, 0, 4, 0),
+                Opacity = on ? 1 : 0.3,
+                ToolTip = on ? $"Showing {name}. Click to hide." : $"Hiding {name}. Click to show.",
+            };
+            AutomationProperties.SetName(button, $"{(on ? "Hide" : "Show")} {name}");
+            button.Click += (_, _) =>
+            {
+                tab.Severities ^= bit;
+                ApplyFilter(tab);
+                RebuildSeverityToggles();
+            };
+            SeverityToggles.Children.Add(button);
+        }
+    }
+
+    private static Grid SeverityIcon(LogSeverity severity)
+    {
+        var icon = new Grid { Width = 13, Height = 13 };
+        var glyph = new TextBlock
+        {
+            FontSize = severity == LogSeverity.Error ? 7.5 : 9.5,
+            FontWeight = FontWeights.Bold,
+            Foreground = severity == LogSeverity.Warning ? Brushes.Black : Brushes.White,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, severity == LogSeverity.Warning ? 1 : severity == LogSeverity.Info ? -1 : 0, 0, 0),
+            Text = severity switch { LogSeverity.Warning => "!", LogSeverity.Error => "✕", _ => "i" },
+        };
+
+        Shape shape = severity == LogSeverity.Warning
+            ? new System.Windows.Shapes.Path { Data = Geometry.Parse("M6.5,0.5 L12.8,12 L0.2,12 Z") }
+            : new Ellipse();
+        shape.SetResourceReference(Shape.FillProperty, severity switch
+        {
+            LogSeverity.Warning => "WarningIcon",
+            LogSeverity.Error => "ErrorIcon",
+            _ => "InfoIcon",
+        });
+        icon.Children.Add(shape);
+        icon.Children.Add(glyph);
+        return icon;
+    }
+
+    /// <summary>Offers filters made from the row that was right-clicked.</summary>
+    private void ShowRowMenu(LogTabView tab, LogRow row)
+    {
+        LogEntry entry = row.Entry;
+        var items = new List<(string, Action)> { ("Copy", tab.CopySelection) };
+        if (entry.Component.Length > 0)
+        {
+            items.Add(($"Show only {entry.Component}", () => AddFilter(entry.Component, FilterField.Component, hide: false)));
+            items.Add(($"Hide {entry.Component}", () => AddFilter(entry.Component, FilterField.Component, hide: true)));
+        }
+
+        if (entry.Thread.Length > 0)
+        {
+            items.Add(($"Show only thread {entry.Thread}", () => AddFilter(entry.Thread, FilterField.Thread, hide: false)));
+        }
+
+        if (entry.Timestamp is DateTime time)
+        {
+            items.Add(("Show from this time", () => SetTimeRange(tab, time, tab.To)));
+            items.Add(("Show up to this time", () => SetTimeRange(tab, tab.From, time)));
+        }
+
+        ShowMenu(items);
+    }
+
+    private void SetTimeRange(LogTabView tab, DateTime? from, DateTime? to)
+    {
+        // Choosing a start after the end, or the other way round, replaces the one it contradicts.
+        if (from is DateTime f && to is DateTime t && f > t)
+        {
+            if (from == tab.From)
+            {
+                from = null;
+            }
+            else
+            {
+                to = null;
+            }
+        }
+
+        tab.From = from;
+        tab.To = to;
+        ApplyFilter(tab);
+        RebuildFilterList();
+    }
+
+    private void AddFilter(string text, FilterField field, bool hide)
+    {
+        SavedFilter? existing = _settings.Filters.FirstOrDefault(f => f.Field == field && string.Equals(f.Text, text, StringComparison.OrdinalIgnoreCase));
+        if (existing is null)
+        {
+            _settings.Filters.Add(new SavedFilter { Text = text, Field = field, Hide = hide });
+        }
+        else
+        {
+            existing.Enabled = true;
+            existing.Hide = hide;
+        }
+
+        RebuildFilterList();
+        FiltersChanged();
     }
 
     private static Grid ListRow(UIElement left, UIElement middle, UIElement right, string toolTip)
@@ -584,10 +845,11 @@ public partial class MainWindow : Window
     private void ApplyFilter(LogTabView tab)
     {
         List<SavedFilter> enabled = [.. _settings.Filters.Where(f => f.Enabled)];
-        tab.SetFilter(new LogFilter(
-            all: [tab.QuickFilter],
-            any: enabled.Where(f => !f.Hide).Select(f => f.Text),
-            none: enabled.Where(f => f.Hide).Select(f => f.Text)));
+        var text = new LogFilter(
+            all: [new FilterTerm(tab.QuickFilter)],
+            any: enabled.Where(f => !f.Hide).Select(f => new FilterTerm(f.Text, f.Field)),
+            none: enabled.Where(f => f.Hide).Select(f => new FilterTerm(f.Text, f.Field)));
+        tab.SetFilter(new ViewFilter(text, tab.Severities, tab.From?.Ticks ?? 0, tab.To?.Ticks ?? long.MaxValue));
     }
 
     private void ShowDetails()
@@ -648,8 +910,9 @@ public partial class MainWindow : Window
         {
             StatusText.Text = string.Empty;
         }
-        else if (view is null)
+        else if (view is null || (view.Total == 0 && view.Sources.Any(s => s.File is null && s.Error is null)))
         {
+
             StatusText.Text = "Opening...";
         }
         else
@@ -658,8 +921,13 @@ public partial class MainWindow : Window
             string entries = view.Filtered || view.Count != view.Total
                 ? string.Create(CultureInfo.CurrentCulture, $"{view.Count:N0} of {view.Total:N0} entries shown")
                 : string.Create(CultureInfo.CurrentCulture, $"{view.Total:N0} entries");
-            StatusText.Text = $"{files}     {entries}{(view.Scanning ? "     Working..." : string.Empty)}";
+            string busy = !view.Scanning ? string.Empty : $"     {(view.Reading ? "Reading" : "Working")}... {view.Percent}%";
+            StatusText.Text = $"{files}     {entries}{busy}";
         }
+
+        bool showBar = view is { Scanning: true };
+        ProgressBar.Visibility = showBar ? Visibility.Visible : Visibility.Collapsed;
+        ProgressBar.Width = showBar ? ActualWidth * view!.Percent / 100 : 0;
     }
 
     private static void FocusBox(TextBox box)
@@ -740,7 +1008,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        SavedFilter? existing = _settings.Filters.FirstOrDefault(f => string.Equals(f.Text, text, StringComparison.OrdinalIgnoreCase));
+        SavedFilter? existing = _settings.Filters.FirstOrDefault(f => f.Field == FilterField.Any && string.Equals(f.Text, text, StringComparison.OrdinalIgnoreCase));
         if (existing is null)
         {
             _settings.Filters.Add(new SavedFilter { Text = text });

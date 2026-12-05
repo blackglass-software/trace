@@ -96,6 +96,17 @@ internal sealed class ViewMap
 
     public static long Pack(int source, int entry) => ((long)source << 32) | (uint)entry;
 
+    /// <summary>The source and entry a row shows, packed together.</summary>
+    public long Packed(int viewIndex)
+    {
+        if (Order is not null)
+        {
+            return viewIndex < OrderCount ? Order[viewIndex] : OrderTail[viewIndex - OrderCount];
+        }
+
+        return Pack(Single, Matches is null ? viewIndex : viewIndex < MatchCount ? Matches[viewIndex] : Tail[viewIndex - MatchCount]);
+    }
+
     public (LogSource Source, int Entry) Resolve(int viewIndex)
     {
         if (Order is not null)
@@ -183,9 +194,35 @@ internal sealed record ViewSnapshot(
     bool Structured,
     byte[] Strip)
 {
+    /// <summary>True while a file is still being read for the first time.</summary>
+    public bool Reading { get; init; }
+
+    /// <summary>How far through the background work is, while <see cref="Scanning"/>.</summary>
+    public int Percent { get; init; } = 100;
+
     public LogSource[] Sources => Map.Sources;
 
     public int Count => Map.Count;
+}
+
+/// <summary>Everything that decides which entries a tab shows.</summary>
+internal sealed record ViewFilter(LogFilter Text, int Severities, long From, long To)
+{
+    /// <summary>One bit for each <see cref="LogSeverity"/>.</summary>
+    public const int AllSeverities = 7;
+
+    public static readonly ViewFilter Empty = new(LogFilter.Empty, AllSeverities, 0, long.MaxValue);
+
+    /// <summary>True when severity or time rules entries out, whatever their text.</summary>
+    public bool Narrows => Severities != AllSeverities || From > 0 || To < long.MaxValue;
+
+    public bool IsEmpty => Text.IsEmpty && !Narrows;
+
+    public bool SameAs(ViewFilter other) =>
+        Text.SameAs(other.Text) && Severities == other.Severities && From == other.From && To == other.To;
+
+    public bool Passes(long time, int severity) =>
+        ((Severities >> severity) & 1) != 0 && time >= From && time <= To;
 }
 
 /// <summary>
@@ -197,6 +234,8 @@ internal sealed class LogDocument : IDisposable
 {
     public const int StripBuckets = 256;
 
+    // A very large file is indexed a slice at a time, so its first entries show straight away.
+    private const long IndexSlice = 64L * 1024 * 1024;
     private const int SummaryBatch = 250_000;
     private const int FilterBatch = 50_000;
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(400);
@@ -210,7 +249,8 @@ internal sealed class LogDocument : IDisposable
     private int _nextSourceId;
 
     // Worker state.
-    private LogFilter _filter = LogFilter.Empty;
+    private ViewFilter _filter = ViewFilter.Empty;
+    private long _stripBuiltAt;
     private int _filterId;
     private string _mapKey = string.Empty;
     private int _mapId;
@@ -251,7 +291,7 @@ internal sealed class LogDocument : IDisposable
 
     public void SetVisible(LogSource source, bool visible) => Post(() => source.Visible = visible);
 
-    public void SetFilter(LogFilter filter) => Post(() =>
+    public void SetFilter(ViewFilter filter) => Post(() =>
     {
         if (!filter.SameAs(_filter))
         {
@@ -313,10 +353,30 @@ internal sealed class LogDocument : IDisposable
                 }
                 else
                 {
-                    for (int i = forward ? a : b - 1; forward ? i < b : i >= a; i += forward ? 1 : -1)
+                    // Rows come from several files, or skip entries. Each file's entries still run
+                    // in order, so search the stretch of each file this block of rows covers in
+                    // one pass, then see which rows were hit.
+                    var spans = new Dictionary<int, (int First, int Last)>();
+                    for (int i = a; i < b; i++)
                     {
-                        (LogSource source, int entry) = map.Resolve(i);
-                        if (source.File?.IsMatch(filter, entry) == true)
+                        long packed = map.Packed(i);
+                        int source = (int)(packed >> 32);
+                        int entry = (int)(packed & 0xFFFFFFFF);
+                        spans[source] = spans.TryGetValue(source, out (int First, int Last) span)
+                            ? (Math.Min(span.First, entry), Math.Max(span.Last, entry))
+                            : (entry, entry);
+                    }
+
+                    var hits = new HashSet<long>();
+                    foreach ((int source, (int first, int last)) in spans)
+                    {
+                        cancellation.ThrowIfCancellationRequested();
+                        map.Sources[source].File?.FindMatches(filter, first, last + 1, entry => hits.Add(ViewMap.Pack(source, entry)));
+                    }
+
+                    for (int i = forward ? a : b - 1; hits.Count > 0 && (forward ? i < b : i >= a); i += forward ? 1 : -1)
+                    {
+                        if (hits.Contains(map.Packed(i)))
                         {
                             found = i;
                             break;
@@ -364,7 +424,14 @@ internal sealed class LogDocument : IDisposable
                     }
                 }
 
-                Publish(BuildView());
+                try
+                {
+                    Publish(BuildView());
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // The file could not be read just now. The next pass tries again.
+                }
 
                 if (!moreWork && _commands.IsEmpty)
                 {
@@ -400,7 +467,7 @@ internal sealed class LogDocument : IDisposable
 
             try
             {
-                source.File = LogFile.Open(source.Path);
+                source.File = LogFile.Open(source.Path, indexBudget: IndexSlice);
                 source.Generation = source.File.Generation;
                 source.Name = NameOnDisk(source.Path) ?? source.Name;
             }
@@ -412,7 +479,7 @@ internal sealed class LogDocument : IDisposable
         }
 
         LogFile file = source.File;
-        file.Refresh();
+        file.Refresh(IndexSlice);
 
         if (source.Generation != file.Generation)
         {
@@ -438,8 +505,25 @@ internal sealed class LogDocument : IDisposable
             source.StructureSampled = end;
         }
 
+        // Keep going for a short while rather than one small batch per pass, so a large file is
+        // summarised and filtered quickly while the view still updates several times a second.
+        long deadline = Environment.TickCount64 + 80;
+        bool pending;
+        do
+        {
+            pending = Step(source, file, stable);
+        }
+        while (pending && Environment.TickCount64 < deadline);
+
+        return pending || !file.CaughtUp;
+    }
+
+    /// <summary>Summarises and filters the next batch of a file's entries. Returns true if more remain.</summary>
+    private bool Step(LogSource source, LogFile file, int stable)
+    {
         bool more = false;
         if (source.Times.Count < stable)
+
         {
             int end = Math.Min(stable, source.Times.Count + SummaryBatch);
             file.ReadSummaries(source.Times.Count, end, (_, ticks, severity) =>
@@ -452,10 +536,20 @@ internal sealed class LogDocument : IDisposable
             more |= source.Times.Count < stable;
         }
 
-        if (!_filter.IsEmpty && source.ScannedTo < stable)
+        // Severity and time come from the summaries, so only entries already summarised are filtered.
+        int ready = Math.Min(stable, source.Times.Count);
+        if (!_filter.IsEmpty && source.ScannedTo < ready)
         {
-            int end = Math.Min(stable, source.ScannedTo + FilterBatch);
-            file.FindMatches(_filter, source.ScannedTo, end, source.Matches.Add);
+            ViewFilter filter = _filter;
+            bool narrows = filter.Narrows;
+            int end = Math.Min(ready, source.ScannedTo + FilterBatch);
+            file.FindMatches(filter.Text, source.ScannedTo, end, i =>
+            {
+                if (!narrows || filter.Passes(source.Times[i], source.Severities[i]))
+                {
+                    source.Matches.Add(i);
+                }
+            });
             source.ScannedTo = end;
             more |= end < stable;
         }
@@ -476,6 +570,26 @@ internal sealed class LogDocument : IDisposable
         {
             return null;
         }
+    }
+
+    /// <summary>Filters the entries at the end of a file that are still being written.</summary>
+    private void FindInTail(LogSource source, int start, int end, Action<int> onMatch)
+    {
+        ViewFilter filter = _filter;
+        LogFile file = source.File!;
+        file.FindMatches(filter.Text, start, end, i =>
+        {
+            if (filter.Narrows)
+            {
+                LogEntry entry = file.GetEntry(i);
+                if (!filter.Passes(entry.Timestamp?.Ticks ?? source.LastTime, (int)entry.Severity))
+                {
+                    return;
+                }
+            }
+
+            onMatch(i);
+        });
     }
 
     private ViewSnapshot BuildView()
@@ -527,7 +641,7 @@ internal sealed class LogDocument : IDisposable
                 var tail = new List<int>();
                 if (!scanning)
                 {
-                    file.FindMatches(_filter, stable, total, tail.Add);
+                    FindInTail(source, stable, total, tail.Add);
                 }
 
                 provisional = tail.Count > 0;
@@ -581,7 +695,7 @@ internal sealed class LogDocument : IDisposable
 
                 if (filtered)
                 {
-                    file.FindMatches(_filter, stable, count, entry => tail.Add(ViewMap.Pack(i, entry)));
+                    FindInTail(source, stable, count, entry => tail.Add(ViewMap.Pack(i, entry)));
                 }
                 else
                 {
@@ -605,7 +719,33 @@ internal sealed class LogDocument : IDisposable
             };
         }
 
-        return new ViewSnapshot(map, total, filtered, scanning, provisional, structured, BuildStrip(map));
+        // How far through the work is: reading the files first, then summarising and filtering.
+        long length = 0;
+        long indexed = 0;
+        long wanted = 0;
+        long done = 0;
+        bool reading = false;
+        foreach (int i in visible)
+        {
+            LogSource source = sources[i];
+            LogFile file = source.File!;
+            reading |= !file.CaughtUp;
+            length += file.Length;
+            indexed += file.IndexedLength;
+            wanted += file.StableCount;
+            done += filtered ? Math.Min(source.Times.Count, source.ScannedTo) : source.Times.Count;
+        }
+
+        scanning |= reading;
+        double progress = !scanning ? 1
+            : reading ? (length == 0 ? 0 : (double)indexed / length)
+            : (wanted == 0 ? 0 : (double)done / wanted);
+
+        return new ViewSnapshot(map, total, filtered, scanning, provisional, structured, BuildStrip(map, scanning))
+        {
+            Reading = reading,
+            Percent = (int)Math.Clamp(progress * 100, 0, 100),
+        };
     }
 
     private void StartMerge(LogSource[] sources, List<int> visible)
@@ -678,8 +818,15 @@ internal sealed class LogDocument : IDisposable
     }
 
     /// <summary>Summarises where the warnings and errors are, for the strip beside the scroll bar.</summary>
-    private byte[] BuildStrip(ViewMap map)
+    private byte[] BuildStrip(ViewMap map, bool busy)
     {
+        // While a large file is still loading, redraw the strip now and then rather than on every pass.
+        if (busy && _strip.Length > 0 && Environment.TickCount64 - _stripBuiltAt < 700)
+        {
+            return _strip;
+        }
+
+        _stripBuiltAt = Environment.TickCount64;
         long summarised = 0;
         foreach (LogSource source in map.Sources)
         {
@@ -723,6 +870,8 @@ internal sealed class LogDocument : IDisposable
             last.Count == view.Count &&
             last.Total == view.Total &&
             last.Scanning == view.Scanning &&
+            last.Reading == view.Reading &&
+            last.Percent == view.Percent &&
             last.Provisional == view.Provisional &&
             last.Structured == view.Structured &&
             ReferenceEquals(last.Strip, view.Strip) &&

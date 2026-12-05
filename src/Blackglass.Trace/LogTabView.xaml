@@ -9,7 +9,8 @@
         </Grid.ColumnDefinitions>
 
         <ListView x:Name="List" Grid.Column="0" SelectionMode="Extended" AutomationProperties.Name="Log entries"
-                  SelectionChanged="OnSelectionChanged" PreviewKeyDown="OnListKeyDown">
+                  SelectionChanged="OnSelectionChanged" PreviewKeyDown="OnListKeyDown" MouseRightButtonUp="OnListRightClick">
+
             <ListView.View>
                 <GridView x:Name="Columns" AllowsColumnReorder="False">
                     <GridViewColumn x:Name="StatusColumn" Width="28">

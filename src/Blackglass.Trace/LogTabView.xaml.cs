@@ -53,11 +53,23 @@ public partial class LogTabView : UserControl
     /// <summary>Raised when the selected entry changes.</summary>
     internal event Action? SelectionChanged;
 
+    /// <summary>Raised when a row is right-clicked.</summary>
+    internal event Action<LogRow>? RowMenuRequested;
+
     internal IReadOnlyList<LogSource> Sources => _sources;
 
     internal ViewSnapshot? View { get; private set; }
 
     internal string QuickFilter { get; set; } = string.Empty;
+
+    /// <summary>Which severities are shown: one bit for each <see cref="LogSeverity"/>.</summary>
+    internal int Severities { get; set; } = ViewFilter.AllSeverities;
+
+    /// <summary>Only entries from this time on are shown, if set.</summary>
+    internal DateTime? From { get; set; }
+
+    /// <summary>Only entries up to this time are shown, if set.</summary>
+    internal DateTime? To { get; set; }
 
     internal string Title => _sources.Count switch
     {
@@ -95,7 +107,7 @@ public partial class LogTabView : UserControl
 
     internal void SetVisible(LogSource source, bool visible) => _document.SetVisible(source, visible);
 
-    internal void SetFilter(LogFilter filter) => _document.SetFilter(filter);
+    internal void SetFilter(ViewFilter filter) => _document.SetFilter(filter);
 
     internal void Close()
     {
@@ -273,7 +285,19 @@ public partial class LogTabView : UserControl
         }
     }
 
-    private void CopySelection()
+    private void OnListRightClick(object sender, MouseButtonEventArgs e)
+    {
+        // Right-clicking a row selects it first, so the menu is always about the row under the pointer.
+        if (SelectedRow is LogRow row && e.OriginalSource is DependencyObject source &&
+            ItemsControl.ContainerFromElement(List, source) is ListViewItem)
+        {
+            RowMenuRequested?.Invoke(row);
+            e.Handled = true;
+        }
+    }
+
+    internal void CopySelection()
+
     {
         if (List.SelectedItems.Count == 0 || List.SelectedItems.Count > MaxRowsToCopy)
         {

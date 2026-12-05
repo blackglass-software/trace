@@ -79,7 +79,10 @@
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
-                <TextBlock Grid.Row="0" Text="Filters" Style="{StaticResource PaneHeader}" />
+                <DockPanel Grid.Row="0">
+                    <StackPanel x:Name="SeverityToggles" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,4,0" />
+                    <TextBlock Text="Filters" Style="{StaticResource PaneHeader}" />
+                </DockPanel>
                 <Grid Grid.Row="1" Margin="6,0,6,4">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -119,7 +122,11 @@
 
         <!-- Status bar -->
         <Border Grid.Row="4" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0">
-            <TextBlock x:Name="StatusText" Margin="8,3" Foreground="{DynamicResource TextDim}" TextTrimming="CharacterEllipsis" />
+            <Grid>
+                <Rectangle x:Name="ProgressBar" Height="2" Width="0" HorizontalAlignment="Left" VerticalAlignment="Top" Fill="{DynamicResource Accent}" Visibility="Collapsed" />
+                <TextBlock x:Name="StatusText" Margin="8,3" Foreground="{DynamicResource TextDim}" TextTrimming="CharacterEllipsis" />
+            </Grid>
+
         </Border>
 
         <!-- Shown when no log is open -->

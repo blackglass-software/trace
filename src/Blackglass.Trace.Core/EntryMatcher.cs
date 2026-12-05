@@ -2,27 +2,51 @@ using System.Text;
 
 namespace Blackglass.Trace.Core;
 
+/// <summary>Which part of an entry a filter text is matched against.</summary>
+public enum FilterField
+{
+    /// <summary>The message or the component contains the text.</summary>
+    Any = 0,
+
+    /// <summary>The message contains the text.</summary>
+    Message = 1,
+
+    /// <summary>The component is exactly the text.</summary>
+    Component = 2,
+
+    /// <summary>The thread is exactly the text.</summary>
+    Thread = 3,
+}
+
+/// <summary>One text to look for, and where to look for it.</summary>
+public readonly record struct FilterTerm(string Text, FilterField Field = FilterField.Any);
+
 /// <summary>
 /// What to show: an entry passes when it contains every <see cref="All"/> text, at least one
 /// <see cref="Any"/> text (if there are any), and no <see cref="None"/> text. Text is matched
-/// against the entry's message and component, ignoring case.
+/// against the part of the entry its <see cref="FilterField"/> names, ignoring case.
 /// </summary>
 public sealed class LogFilter
 {
-    public static readonly LogFilter Empty = new([], [], []);
+    public static readonly LogFilter Empty = new(Array.Empty<FilterTerm>(), [], []);
 
     public LogFilter(IEnumerable<string> all, IEnumerable<string> any, IEnumerable<string> none)
+        : this(Terms(all), Terms(any), Terms(none))
+    {
+    }
+
+    public LogFilter(IEnumerable<FilterTerm> all, IEnumerable<FilterTerm> any, IEnumerable<FilterTerm> none)
     {
         All = Clean(all);
         Any = Clean(any);
         None = Clean(none);
     }
 
-    public IReadOnlyList<string> All { get; }
+    public IReadOnlyList<FilterTerm> All { get; }
 
-    public IReadOnlyList<string> Any { get; }
+    public IReadOnlyList<FilterTerm> Any { get; }
 
-    public IReadOnlyList<string> None { get; }
+    public IReadOnlyList<FilterTerm> None { get; }
 
     public bool IsEmpty => All.Count == 0 && Any.Count == 0 && None.Count == 0;
 
@@ -34,10 +58,16 @@ public sealed class LogFilter
         return All.SequenceEqual(other.All) && Any.SequenceEqual(other.Any) && None.SequenceEqual(other.None);
     }
 
-    private static string[] Clean(IEnumerable<string> texts)
+    private static IEnumerable<FilterTerm> Terms(IEnumerable<string> texts)
     {
         ArgumentNullException.ThrowIfNull(texts);
-        return [.. texts.Where(t => !string.IsNullOrEmpty(t))];
+        return texts.Select(t => new FilterTerm(t));
+    }
+
+    private static FilterTerm[] Clean(IEnumerable<FilterTerm> terms)
+    {
+        ArgumentNullException.ThrowIfNull(terms);
+        return [.. terms.Where(t => !string.IsNullOrEmpty(t.Text))];
     }
 }
 
@@ -52,6 +82,7 @@ internal sealed class EntryMatcher
     private readonly Needle[] _any;
     private readonly Needle[] _none;
     private readonly bool _bytes;
+    private readonly bool _fields;
 
     public EntryMatcher(LogFilter filter, LogTextDecoder decoder)
     {
@@ -64,41 +95,41 @@ internal sealed class EntryMatcher
         // because an ASCII byte never appears inside a multi-byte character.
         _bytes = !LogEncoding.IsUtf16(decoder.Encoding)
             && _all.Concat(_any).Concat(_none).All(n => n.Lower is not null);
+        _fields = _all.Concat(_any).Concat(_none).Any(n => n.Field != FilterField.Any);
     }
 
     public bool IsMatch(ReadOnlySpan<byte> entry)
     {
-        if (!_bytes)
+        // Anything but the usual format is parsed in full when a filter names a column, so the
+        // older format's component and thread are found too.
+        bool usual = entry.StartsWith("<![LOG["u8);
+        if (!_bytes || (_fields && !usual))
         {
             LogEntry parsed = LogEntryParser.Parse(_decoder.Decode(entry));
-            return Evaluate(n => n.In(parsed.Message) || n.In(parsed.Component));
+            return Evaluate(n => n.Matches(parsed));
         }
 
         ReadOnlySpan<byte> message = entry;
         ReadOnlySpan<byte> component = default;
-        if (entry.StartsWith("<![LOG["u8))
+        ReadOnlySpan<byte> thread = default;
+        if (usual)
         {
             int end = entry.LastIndexOf("]LOG]!>"u8);
             if (end >= 7)
             {
                 message = entry[7..end];
                 ReadOnlySpan<byte> header = entry[(end + 7)..];
-                int start = header.IndexOf("component=\""u8);
-                if (start >= 0)
+                component = Attribute(header, "component=\""u8);
+                if (_fields)
                 {
-                    component = header[(start + 11)..];
-                    int quote = component.IndexOf((byte)'"');
-                    if (quote >= 0)
-                    {
-                        component = component[..quote];
-                    }
+                    thread = Attribute(header, "thread=\""u8);
                 }
             }
         }
 
         foreach (Needle needle in _all)
         {
-            if (!needle.In(message) && !needle.In(component))
+            if (!needle.Matches(message, component, thread))
             {
                 return false;
             }
@@ -106,7 +137,7 @@ internal sealed class EntryMatcher
 
         foreach (Needle needle in _none)
         {
-            if (needle.In(message) || needle.In(component))
+            if (needle.Matches(message, component, thread))
             {
                 return false;
             }
@@ -119,7 +150,7 @@ internal sealed class EntryMatcher
 
         foreach (Needle needle in _any)
         {
-            if (needle.In(message) || needle.In(component))
+            if (needle.Matches(message, component, thread))
             {
                 return true;
             }
@@ -128,24 +159,56 @@ internal sealed class EntryMatcher
         return false;
     }
 
-    private bool Evaluate(Func<Needle, bool> contains) =>
-        _all.All(contains) && !_none.Any(contains) && (_any.Length == 0 || _any.Any(contains));
+    private static ReadOnlySpan<byte> Attribute(ReadOnlySpan<byte> header, ReadOnlySpan<byte> name)
+    {
+        int start = header.IndexOf(name);
+        if (start < 0)
+        {
+            return default;
+        }
+
+        ReadOnlySpan<byte> value = header[(start + name.Length)..];
+        int quote = value.IndexOf((byte)'"');
+        return quote >= 0 ? value[..quote] : value;
+    }
+
+    private bool Evaluate(Func<Needle, bool> matches) =>
+        _all.All(matches) && !_none.Any(matches) && (_any.Length == 0 || _any.Any(matches));
 
     private sealed class Needle
     {
         private readonly string _text;
 
-        public Needle(string text)
+        public Needle(FilterTerm term)
         {
-            _text = text;
-            Lower = Ascii.IsValid(text) ? Encoding.ASCII.GetBytes(text.ToLowerInvariant()) : null;
+            _text = term.Text;
+            Field = term.Field;
+            Lower = Ascii.IsValid(_text) ? Encoding.ASCII.GetBytes(_text.ToLowerInvariant()) : null;
         }
 
         public byte[]? Lower { get; }
 
-        public bool In(string haystack) => haystack.Contains(_text, StringComparison.OrdinalIgnoreCase);
+        public FilterField Field { get; }
 
-        public bool In(ReadOnlySpan<byte> haystack)
+        public bool Matches(LogEntry entry) => Field switch
+        {
+            FilterField.Message => In(entry.Message),
+            FilterField.Component => string.Equals(entry.Component, _text, StringComparison.OrdinalIgnoreCase),
+            FilterField.Thread => string.Equals(entry.Thread, _text, StringComparison.OrdinalIgnoreCase),
+            _ => In(entry.Message) || In(entry.Component),
+        };
+
+        public bool Matches(ReadOnlySpan<byte> message, ReadOnlySpan<byte> component, ReadOnlySpan<byte> thread) => Field switch
+        {
+            FilterField.Message => In(message),
+            FilterField.Component => component.Length == Lower!.Length && In(component),
+            FilterField.Thread => thread.Length == Lower!.Length && In(thread),
+            _ => In(message) || In(component),
+        };
+
+        private bool In(string haystack) => haystack.Contains(_text, StringComparison.OrdinalIgnoreCase);
+
+        private bool In(ReadOnlySpan<byte> haystack)
         {
             byte[] needle = Lower!;
             int last = haystack.Length - needle.Length;
