@@ -30,7 +30,7 @@ public partial class MainWindow : Window
         _settings = settings;
         InitializeComponent();
 
-        _detailColumns = [ComponentColumn, TimeColumn, ThreadColumn];
+        _detailColumns = [ComponentColumn, TimeColumn];
         List.ItemsSource = _rows;
 
         // The filter waits for a pause in typing, and is applied in the background. Nothing here
@@ -195,17 +195,16 @@ public partial class MainWindow : Window
         }
 
         _structuredLayout = structured;
-        foreach (GridViewColumn column in _detailColumns)
+        Columns.Columns.Clear();
+        if (structured)
         {
-            if (structured && !Columns.Columns.Contains(column))
+            foreach (GridViewColumn column in _detailColumns)
             {
                 Columns.Columns.Add(column);
             }
-            else if (!structured)
-            {
-                Columns.Columns.Remove(column);
-            }
         }
+
+        Columns.Columns.Add(TextColumn);
 
         FitTextColumn();
     }

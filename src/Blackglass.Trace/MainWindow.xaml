@@ -49,31 +49,24 @@
         <ListView x:Name="List" Grid.Row="1" AutomationProperties.Name="Log entries" SelectionMode="Extended" SelectionChanged="OnSelectionChanged" PreviewKeyDown="OnListKeyDown">
             <ListView.View>
                 <GridView x:Name="Columns" AllowsColumnReorder="False">
-                    <GridViewColumn x:Name="TextColumn" Header="Log text" Width="640">
-                        <GridViewColumn.CellTemplate>
-                            <DataTemplate>
-                                <TextBlock Text="{Binding Text, Mode=OneTime}" Style="{StaticResource CellText}" />
-                            </DataTemplate>
-                        </GridViewColumn.CellTemplate>
-                    </GridViewColumn>
-                    <GridViewColumn x:Name="ComponentColumn" Header="Component" Width="170">
+                    <GridViewColumn x:Name="ComponentColumn" Header="Component" Width="180">
                         <GridViewColumn.CellTemplate>
                             <DataTemplate>
                                 <TextBlock Text="{Binding Component, Mode=OneTime}" Style="{StaticResource CellText}" />
                             </DataTemplate>
                         </GridViewColumn.CellTemplate>
                     </GridViewColumn>
-                    <GridViewColumn x:Name="TimeColumn" Header="Date/time" Width="160">
+                    <GridViewColumn x:Name="TimeColumn" Header="Date/time" Width="165">
                         <GridViewColumn.CellTemplate>
                             <DataTemplate>
                                 <TextBlock Text="{Binding Time, Mode=OneTime}" Style="{StaticResource CellText}" />
                             </DataTemplate>
                         </GridViewColumn.CellTemplate>
                     </GridViewColumn>
-                    <GridViewColumn x:Name="ThreadColumn" Header="Thread" Width="70">
+                    <GridViewColumn x:Name="TextColumn" Header="Log text" Width="640">
                         <GridViewColumn.CellTemplate>
                             <DataTemplate>
-                                <TextBlock Text="{Binding Thread, Mode=OneTime}" Style="{StaticResource CellText}" />
+                                <TextBlock Text="{Binding Text, Mode=OneTime}" Style="{StaticResource CellText}" />
                             </DataTemplate>
                         </GridViewColumn.CellTemplate>
                     </GridViewColumn>
