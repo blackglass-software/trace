@@ -241,18 +241,24 @@ public sealed class LogFile : IDisposable
     public void FindMatches(string text, int start, int end, Action<int> onMatch)
     {
         ArgumentNullException.ThrowIfNull(text);
-        ArgumentNullException.ThrowIfNull(onMatch);
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        FindMatches(text.Length == 0 ? LogFilter.Empty : LogFilter.Containing(text), start, end, onMatch);
+    }
 
-        end = Math.Min(end, Count);
+    /// <summary>Finds the entries in the range that pass <paramref name="filter"/>, in order.</summary>
+    public void FindMatches(LogFilter filter, int start, int end, Action<int> onMatch)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+        ArgumentNullException.ThrowIfNull(onMatch);
+
         LogTextDecoder? decoder = Volatile.Read(ref _decoder);
-        if (decoder is null || start >= end)
+        if (decoder is null)
         {
             return;
         }
 
-        if (text.Length == 0)
+        if (filter.IsEmpty)
         {
+            end = Math.Min(end, Count);
             for (int i = start; i < end; i++)
             {
                 onMatch(i);
@@ -261,8 +267,78 @@ public sealed class LogFile : IDisposable
             return;
         }
 
-        var matcher = new EntryMatcher(text, decoder);
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(4 * 1024 * 1024);
+        var matcher = new EntryMatcher(filter, decoder);
+        Visit(start, end, (index, bytes) =>
+        {
+            if (matcher.IsMatch(bytes))
+            {
+                onMatch(index);
+            }
+        });
+    }
+
+    /// <summary>
+    /// Reads the time and severity of each entry in the range without building full entries.
+    /// The time is in ticks, or zero when the entry has none.
+    /// </summary>
+    public void ReadSummaries(int start, int end, Action<int, long, LogSeverity> onEntry)
+    {
+        ArgumentNullException.ThrowIfNull(onEntry);
+
+        LogTextDecoder? decoder = Volatile.Read(ref _decoder);
+        if (decoder is null)
+        {
+            return;
+        }
+
+        bool utf16 = LogEncoding.IsUtf16(decoder.Encoding);
+        Visit(start, end, (index, bytes) =>
+        {
+            LogEntry? entry = null;
+            if (utf16)
+            {
+                entry = LogEntryParser.Parse(decoder.Decode(bytes));
+            }
+            else if (bytes.StartsWith("<![LOG["u8))
+            {
+                // Only the attribute block after the message is needed, and it is plain ASCII.
+                int close = bytes.LastIndexOf("]LOG]!>"u8);
+                if (close >= 7)
+                {
+                    entry = LogEntryParser.Parse(string.Concat("<![LOG[]LOG]!>", Encoding.Latin1.GetString(bytes[(close + 7)..])));
+                }
+            }
+            else if (bytes.IndexOf("$$<"u8) >= 0)
+            {
+                entry = LogEntryParser.Parse(decoder.Decode(bytes));
+            }
+
+            onEntry(index, entry?.Timestamp?.Ticks ?? 0, entry?.Severity ?? LogSeverity.Info);
+        });
+    }
+
+    /// <summary>Tests a single entry against <paramref name="filter"/>.</summary>
+    public bool IsMatch(LogFilter filter, int index)
+    {
+        bool matched = false;
+        FindMatches(filter, index, index + 1, _ => matched = true);
+        return matched;
+    }
+
+    private delegate void EntryVisitor(int index, ReadOnlySpan<byte> bytes);
+
+    /// <summary>Reads the raw bytes of each entry in the range, in order, using one large buffer.</summary>
+    private void Visit(int start, int end, EntryVisitor visitor)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        end = Math.Min(end, Count);
+        if (start >= end)
+        {
+            return;
+        }
+
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(end - start == 1 ? 64 * 1024 : 4 * 1024 * 1024);
         long bufferStart = 0;
         int bufferLength = 0;
         try
@@ -276,7 +352,7 @@ public sealed class LogFile : IDisposable
                 }
                 catch (ArgumentOutOfRangeException)
                 {
-                    // The file was truncated while it was being searched.
+                    // The file was truncated while it was being read.
                     return;
                 }
 
@@ -307,10 +383,7 @@ public sealed class LogFile : IDisposable
                     }
                 }
 
-                if (matcher.IsMatch(buffer.AsSpan((int)(position.Offset - bufferStart), position.Length)))
-                {
-                    onMatch(i);
-                }
+                visitor(i, buffer.AsSpan((int)(position.Offset - bufferStart), position.Length));
             }
         }
         finally

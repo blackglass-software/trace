@@ -257,3 +257,77 @@ public sealed class LogFileSearchTests : IDisposable
         Assert.DoesNotContain(1, Find(text));
     }
 }
+
+public sealed class LogFileFilterTests : IDisposable
+{
+    private readonly string _path = Path.Combine(Path.GetTempPath(), $"blackglass-trace-test-{Guid.NewGuid():N}.log");
+
+    public void Dispose() => File.Delete(_path);
+
+    private static string Entry(string message, string component, int type, string time) =>
+        $"<![LOG[{message}]LOG]!><time=\"{time}.000+000\" date=\"12-05-2026\" component=\"{component}\" context=\"\" type=\"{type}\" thread=\"1\" file=\"\">\r\n";
+
+    private LogFile Open()
+    {
+        File.WriteAllText(
+            _path,
+            Entry("Download started", "Content", 1, "09:00:00") +
+            Entry("Download failed", "Content", 3, "09:00:01") +
+            "plain line with no time\r\n" +
+            Entry("Policy slow", "Policy", 2, "09:00:03") +
+            "Legacy failed $$<Exec><12-05-2026 09:00:04.500+000><thread=1 (0x1)>\r\n");
+        return LogFile.Open(_path);
+    }
+
+    private static List<int> Find(LogFile file, LogFilter filter)
+    {
+        var found = new List<int>();
+        file.FindMatches(filter, 0, file.Count, found.Add);
+        return found;
+    }
+
+    [Fact]
+    public void Combines_must_contain_show_and_hide_filters()
+    {
+        using LogFile file = Open();
+
+        Assert.Equal([0, 1], Find(file, new LogFilter(["download"], [], [])));
+        Assert.Equal([1, 4], Find(file, new LogFilter([], ["failed"], [])));
+        Assert.Equal([0, 1, 3], Find(file, new LogFilter([], ["content", "policy"], [])));
+        Assert.Equal([0, 2, 3], Find(file, new LogFilter([], [], ["failed"])));
+        Assert.Equal([1], Find(file, new LogFilter(["failed"], ["content", "policy"], ["legacy"])));
+        Assert.Equal([0, 1, 2, 3, 4], Find(file, LogFilter.Empty));
+        Assert.Equal([1], Find(file, new LogFilter(["FAILED", "dÖwnload".Replace('Ö', 'o')], [], [])));
+    }
+
+    [Fact]
+    public void Tests_a_single_entry()
+    {
+        using LogFile file = Open();
+
+        Assert.True(file.IsMatch(LogFilter.Containing("policy"), 3));
+        Assert.False(file.IsMatch(LogFilter.Containing("policy"), 0));
+    }
+
+    [Fact]
+    public void Reads_time_and_severity_without_full_parsing()
+    {
+        using LogFile file = Open();
+        var seen = new List<(int Index, long Ticks, LogSeverity Severity)>();
+
+        file.ReadSummaries(0, file.Count, (i, ticks, severity) => seen.Add((i, ticks, severity)));
+
+        Assert.Equal(5, seen.Count);
+        Assert.Equal(new DateTime(2026, 12, 5, 9, 0, 0).Ticks, seen[0].Ticks);
+        Assert.Equal(LogSeverity.Error, seen[1].Severity);
+        Assert.Equal(0, seen[2].Ticks);
+        Assert.Equal(LogSeverity.Warning, seen[3].Severity);
+        Assert.Equal(new DateTime(2026, 12, 5, 9, 0, 4, 500).Ticks, seen[4].Ticks);
+        for (int i = 0; i < seen.Count; i++)
+        {
+            LogEntry full = file.GetEntry(i);
+            Assert.Equal(full.Timestamp?.Ticks ?? 0, seen[i].Ticks);
+            Assert.Equal(full.Severity, seen[i].Severity);
+        }
+    }
+}
