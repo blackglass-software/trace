@@ -2,7 +2,13 @@
 
 A fast, modern log viewer for Windows, built for the people who read CMTrace-format logs all day: Configuration Manager, Intune Management Extension, PSAppDeployToolkit, and anything else that writes the same format.
 
-> **Status: pre-release.** The app works and is tested, but there is no published release yet and the builds are not yet code signed.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/trace-dark.png">
+  <img alt="Blackglass Trace showing a log with warnings and a failed install selected" src="docs/images/trace-light.png">
+</picture>
+
+> **Status: pre-release.**
+ The app works and is tested, but there is no published release yet and the builds are not yet code signed.
 
 ## What it does
 
