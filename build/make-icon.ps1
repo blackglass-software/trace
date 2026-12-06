@@ -2,7 +2,9 @@
 <#
 .SYNOPSIS
 Draws the application icon and writes it as src\Blackglass.Trace\app.ico.
-The icon is three log lines on dark glass, one for each severity.
+The icon is three log lines on dark glass, one for each severity, drawn as shards of glass
+in the tones of the Blackglass mark.
+
 #>
 Add-Type -AssemblyName System.Drawing
 $ErrorActionPreference = 'Stop'
@@ -25,22 +27,33 @@ function New-Frame([int]$size) {
     $path.AddArc($rect.Right - $d, $rect.Bottom - $d, $d, $d, 0, 90)
     $path.AddArc($rect.X, $rect.Bottom - $d, $d, $d, 90, 90)
     $path.CloseFigure()
-    $fill = New-Object System.Drawing.Drawing2D.LinearGradientBrush($rect, [System.Drawing.Color]::FromArgb(255, 52, 54, 62), [System.Drawing.Color]::FromArgb(255, 17, 17, 20), 90.0)
+    $fill = New-Object System.Drawing.Drawing2D.LinearGradientBrush($rect, [System.Drawing.Color]::FromArgb(255, 58, 61, 70), [System.Drawing.Color]::FromArgb(255, 16, 17, 20), 90.0)
     $g.FillPath($fill, $path)
     $edge = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 86, 90, 102), [Math]::Max(1.0, 1.5 * $s))
     $g.DrawPath($edge, $path)
 
-    # Three entries: a severity mark and a line of text each.
+    # Three entries: a severity mark, and a line of text drawn as a shard of glass. The slanted
+    # ends and the three tones (pale steel, light blue, deep blue) come from the Blackglass mark.
     $rows = @(
-        @{ Y = 17; Colour = [System.Drawing.Color]::FromArgb(255, 76, 159, 255); Width = 30 },
-        @{ Y = 29; Colour = [System.Drawing.Color]::FromArgb(255, 224, 169, 27); Width = 22 },
-        @{ Y = 41; Colour = [System.Drawing.Color]::FromArgb(255, 240, 98, 93); Width = 27 }
+        @{ Y = 17; Mark = @(76, 159, 255); Width = 31; From = @(244, 247, 252); To = @(169, 184, 208) },
+        @{ Y = 29; Mark = @(224, 169, 27); Width = 23; From = @(125, 187, 255); To = @(44, 123, 230) },
+        @{ Y = 41; Mark = @(240, 98, 93); Width = 28; From = @(26, 86, 176); To = @(61, 139, 239) }
     )
-    $text = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 214, 216, 224))
     foreach ($row in $rows) {
-        $mark = New-Object System.Drawing.SolidBrush($row.Colour)
+        $mark = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, $row.Mark[0], $row.Mark[1], $row.Mark[2]))
         $g.FillEllipse($mark, (12 * $s), ($row.Y * $s), (7 * $s), (7 * $s))
-        $g.FillRectangle($text, (23 * $s), (($row.Y + 1.5) * $s), ($row.Width * $s), (4 * $s))
+
+        $left = 23 * $s; $top = $row.Y * $s; $right = (23 + $row.Width) * $s; $bottom = ($row.Y + 6) * $s
+        $shard = [System.Drawing.PointF[]]@(
+            (New-Object System.Drawing.PointF($left, $top)),
+            (New-Object System.Drawing.PointF(($right - 9 * $s), $top)),
+            (New-Object System.Drawing.PointF($right, $bottom)),
+            (New-Object System.Drawing.PointF($left, $bottom)))
+        $bounds = New-Object System.Drawing.RectangleF($left, $top, ($right - $left), ($bottom - $top))
+        $glass = New-Object System.Drawing.Drawing2D.LinearGradientBrush($bounds,
+            [System.Drawing.Color]::FromArgb(255, $row.From[0], $row.From[1], $row.From[2]),
+            [System.Drawing.Color]::FromArgb(255, $row.To[0], $row.To[1], $row.To[2]), 0.0)
+        $g.FillPolygon($glass, $shard)
     }
 
     $g.Dispose()
