@@ -26,6 +26,8 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
       - name: Test, then build the installer and portable zip
         run: powershell -NoProfile -ExecutionPolicy Bypass -File build\build-release.ps1 -Version ${{ steps.version.outputs.version }}
+      - name: Install the MSI, run the app, and remove the MSI while it runs
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File build\test-installer.ps1
       - name: Write the release notes
         run: powershell -NoProfile -ExecutionPolicy Bypass -File build\release-notes.ps1 -Version ${{ steps.version.outputs.version }} -OutFile artifacts\release-notes.md
       - name: Create the draft release

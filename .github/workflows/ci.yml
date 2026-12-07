@@ -22,6 +22,8 @@ jobs:
         run: dotnet test Trace.slnx --configuration Release --no-build
       - name: Build the installer and portable zip
         run: powershell -NoProfile -ExecutionPolicy Bypass -File build\build-release.ps1 -SkipTests
+      - name: Install the MSI, run the app, and remove the MSI while it runs
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File build\test-installer.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: release-files
