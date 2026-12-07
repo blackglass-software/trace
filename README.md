@@ -15,7 +15,7 @@ A fast, modern log viewer for Windows, built for the people who read CMTrace-for
 - **Opens enormous logs quickly.** Files are indexed, not loaded whole. A 1.5 GB log shows its first entries in a couple of seconds and stays smooth to scroll.
 - **Follows logs as they are written,** including an entry that is only half on disk, and carries on if the log is truncated or replaced.
 - **Tabs, in one window.** Opening another log, from Explorer or anywhere else, adds a tab to the window you already have. A log that is already open is brought forward, never opened twice.
-- **Merged views.** Put several logs in one tab and read them as a single timeline. Tick boxes show and hide each file.
+- **Merged tabs.** Put several logs in one tab and read them as a single timeline. Tick boxes show and hide each file.
 - **Filtering that never gets in your way.** Type in the quick filter and the view updates in the background without taking focus from the box. Keep a filter with `+`, and switch each kept filter between showing and hiding its matches.
 - **Filters from what you are looking at.** Right-click an entry to show only or hide its component, show only its thread, or show from or up to its time. Three switches show or hide information, warnings and errors.
 - **Find** steps through matches without hiding the entries around them.
@@ -38,11 +38,11 @@ UTF-8, UTF-16 and ANSI files are all read. Entries that span several lines, are 
 
 | To | Do this |
 | --- | --- |
-| Open logs | `Ctrl+O`, or drop files on the window. Tick "Merge into the current view" in the Open dialog, or hold `Ctrl` while dropping, to add them to the current tab. |
-| Merge two open tabs | Hold `Ctrl` and drag one tab onto the other, or right-click a tab. |
-| Split a file back out | Right-click it under Open files and choose "Open in its own tab". |
+| Open logs | `Ctrl+O`, or drop files on the window. Tick "Merge into the current tab" in the Open dialog, or hold `Ctrl` while dropping, to add them to the current tab. |
+| Merge two open tabs | Hold `Ctrl` and drag one tab onto the other, or right-click a tab and use "Merge into". |
+| Split a merged tab | Right-click the tab and choose "Split into separate tabs", or right-click one file under "Files in this tab" and choose "Move to its own tab". |
 | Reorder tabs | Drag them, or `Ctrl+Shift+PageUp` and `Ctrl+Shift+PageDown`. |
-| Switch and close tabs | `Ctrl+Tab`, `Ctrl+W`, or middle-click a tab. |
+| Switch and close tabs | `Ctrl+Tab`, `Ctrl+W`, or middle-click a tab. `Ctrl+Shift+W` closes every tab. |
 | Quick filter | `Ctrl+E`. `Ctrl+Enter` keeps it in the filter list. `Esc` clears it. |
 | Find | `Ctrl+F`, then `Enter` or `F3` for the next match and `Shift` for the previous one. |
 | Copy entries | Select them and press `Ctrl+C`. |

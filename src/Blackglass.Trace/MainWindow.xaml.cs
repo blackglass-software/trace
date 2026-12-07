@@ -49,9 +49,8 @@ public partial class MainWindow : Window
         PreviewKeyDown += (_, e) =>
         {
             OnDragKey(e);
-            if (e.Key == Key.Escape && (MenuPopup.IsOpen || RecentPopup.IsOpen))
+            if (e.Key == Key.Escape && RecentPopup.IsOpen)
             {
-                MenuPopup.IsOpen = false;
                 RecentPopup.IsOpen = false;
                 e.Handled = true;
             }
@@ -81,6 +80,7 @@ public partial class MainWindow : Window
         InputBindings.Add(new KeyBinding(new RelayCommand(() => MoveTab(_active, -1)), Key.PageUp, ModifierKeys.Control | ModifierKeys.Shift));
         InputBindings.Add(new KeyBinding(new RelayCommand(() => MoveTab(_active, 1)), Key.PageDown, ModifierKeys.Control | ModifierKeys.Shift));
         InputBindings.Add(new KeyBinding(new RelayCommand(() => CloseTab(_active)), Key.W, ModifierKeys.Control));
+        InputBindings.Add(new KeyBinding(new RelayCommand(() => CloseTabs(_tabs)), Key.W, ModifierKeys.Control | ModifierKeys.Shift));
         InputBindings.Add(new KeyBinding(new RelayCommand(() => CycleTab(1)), Key.Tab, ModifierKeys.Control));
         InputBindings.Add(new KeyBinding(new RelayCommand(() => CycleTab(-1)), Key.Tab, ModifierKeys.Control | ModifierKeys.Shift));
     }
@@ -335,42 +335,49 @@ public partial class MainWindow : Window
 
     private void ShowTabMenu(LogTabView tab)
     {
-        var items = new List<(string, Action)>();
-        foreach (LogTabView other in _tabs.Where(t => !ReferenceEquals(t, tab)))
+        int index = _tabs.IndexOf(tab);
+        List<LogTabView> others = [.. _tabs.Where(t => !ReferenceEquals(t, tab))];
+
+        var items = new List<Control>
         {
-            items.Add(($"Merge into {other.Title}", () => MergeTabs(tab, other)));
+            MenuEntry("Close", () => CloseTab(tab)),
+            Submenu(
+                "Close multiple",
+                true,
+                MenuEntry("Close other tabs", () => CloseTabs(others)),
+                MenuEntry("Close all to the left", () => CloseTabs(_tabs.Take(index)), index > 0),
+                MenuEntry("Close all to the right", () => CloseTabs(_tabs.Skip(index + 1)), index < _tabs.Count - 1),
+                MenuEntry("Close all tabs", () => CloseTabs(_tabs))),
+            new Separator(),
+            Submenu("Merge into", others.Count > 0, [.. others.Select(other => MenuEntry(other.Title, () => MergeTabs(tab, other)))]),
+        };
+
+        if (tab.Sources.Count > 1)
+        {
+            items.Add(MenuEntry("Split into separate tabs", () => SplitTab(tab)));
         }
 
         if (tab.Sources.Count > 0)
         {
-            items.Add(("Show in Explorer", () => ShowInExplorer(tab.Sources[0].Path)));
-            items.Add(("Copy path", () => CopyText(string.Join(Environment.NewLine, tab.Sources.Select(s => s.Path)))));
-        }
-
-        items.Add(("Close", () => CloseTab(tab)));
-        if (_tabs.Count > 1)
-        {
-            // Choosing this swaps the menu for the ways of closing several tabs at once.
-            items.Add(("Close multiple...", () =>
-            {
-                int index = _tabs.IndexOf(tab);
-                var several = new List<(string, Action)> { ("Close other tabs", () => CloseTabs(_tabs.Where(t => !ReferenceEquals(t, tab)))) };
-                if (index > 0)
-                {
-                    several.Add(("Close all to the left", () => CloseTabs(_tabs.Take(index))));
-                }
-
-                if (index >= 0 && index < _tabs.Count - 1)
-                {
-                    several.Add(("Close all to the right", () => CloseTabs(_tabs.Skip(index + 1))));
-                }
-
-                _ = Dispatcher.BeginInvoke(() => ShowMenu(several));
-            }));
-
+            items.Add(new Separator());
+            items.Add(MenuEntry(tab.Sources.Count > 1 ? "Copy paths" : "Copy path", () => CopyText(string.Join(Environment.NewLine, tab.Sources.Select(s => s.Path)))));
+            items.Add(MenuEntry("Show in Explorer", () => ShowInExplorer(tab.Sources[0].Path)));
         }
 
         ShowMenu(items);
+    }
+
+    /// <summary>Undoes a merge: every file but the first moves out to a tab of its own.</summary>
+    private void SplitTab(LogTabView tab)
+    {
+        foreach (LogSource source in tab.Sources.Skip(1).ToList())
+        {
+            tab.RemoveFile(source);
+            OpenFiles([source.Path], merge: false);
+        }
+
+        _active = tab;
+        ShowActiveTab();
     }
 
     private void CloseTabs(IEnumerable<LogTabView> tabs)
@@ -411,28 +418,42 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>Shows a small menu at the pointer.</summary>
-    private void ShowMenu(List<(string Text, Action Run)> items)
+    /// <summary>Shows a menu at the pointer.</summary>
+    private void ShowMenu(IEnumerable<Control> items)
     {
-        MenuList.Items.Clear();
-        foreach ((string text, Action run) in items)
+        var menu = new ContextMenu { PlacementTarget = this, Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint };
+        foreach (Control item in items)
         {
-            var button = new Button
-            {
-                Style = (Style)FindResource("ListButton"),
-                Content = new TextBlock { Text = text, TextTrimming = TextTrimming.CharacterEllipsis },
-            };
-            AutomationProperties.SetName(button, text);
-            button.Click += (_, _) =>
-            {
-                MenuPopup.IsOpen = false;
-                run();
-            };
-            MenuList.Items.Add(button);
+            menu.Items.Add(item);
         }
 
-        MenuPopup.IsOpen = true;
+        menu.IsOpen = true;
     }
+
+    private static MenuItem MenuEntry(string text, Action run, bool enabled = true)
+    {
+        var item = new MenuItem { Header = MenuText(text), IsEnabled = enabled };
+        AutomationProperties.SetName(item, text);
+        item.Click += (_, _) => run();
+        return item;
+    }
+
+    /// <summary>A menu item that opens further items beside it.</summary>
+    private static MenuItem Submenu(string text, bool enabled, params MenuItem[] children)
+    {
+        var item = new MenuItem { Header = MenuText(text), IsEnabled = enabled };
+        AutomationProperties.SetName(item, text);
+        foreach (MenuItem child in children)
+        {
+            item.Items.Add(child);
+        }
+
+        return item;
+    }
+
+    // Long file names are cut short with an ellipsis so a menu never grows wider than is useful.
+    private static TextBlock MenuText(string text) =>
+        new() { Text = text, MaxWidth = 420, TextTrimming = TextTrimming.CharacterEllipsis };
 
     /// <summary>Moves every file of one tab into another, giving a single view merged by time.</summary>
     private void MergeTabs(LogTabView from, LogTabView into)
@@ -647,20 +668,19 @@ public partial class MainWindow : Window
             Grid row = ListRow(box, name, close, source.Error is null ? source.Path : $"{source.Path}\n{source.Error}");
             row.MouseRightButtonUp += (_, e) =>
             {
-                var items = new List<(string, Action)>
-                {
-                    ("Show in Explorer", () => ShowInExplorer(source.Path)),
-                    ("Copy path", () => CopyText(source.Path)),
-                };
+                var items = new List<Control>();
                 if (tab.Sources.Count > 1)
                 {
-                    items.Add(("Open in its own tab", () =>
+                    items.Add(MenuEntry("Move to its own tab", () =>
                     {
                         tab.RemoveFile(source);
                         OpenFiles([source.Path], merge: false);
                     }));
+                    items.Add(new Separator());
                 }
 
+                items.Add(MenuEntry("Copy path", () => CopyText(source.Path)));
+                items.Add(MenuEntry("Show in Explorer", () => ShowInExplorer(source.Path)));
                 ShowMenu(items);
                 e.Handled = true;
             };
@@ -822,22 +842,28 @@ public partial class MainWindow : Window
     private void ShowRowMenu(LogTabView tab, LogRow row)
     {
         LogEntry entry = row.Entry;
-        var items = new List<(string, Action)> { ("Copy", tab.CopySelection) };
+        var items = new List<Control> { MenuEntry("Copy", tab.CopySelection) };
+        if (entry.Component.Length > 0 || entry.Thread.Length > 0)
+        {
+            items.Add(new Separator());
+        }
+
         if (entry.Component.Length > 0)
         {
-            items.Add(($"Show only {entry.Component}", () => AddFilter(entry.Component, FilterField.Component, hide: false)));
-            items.Add(($"Hide {entry.Component}", () => AddFilter(entry.Component, FilterField.Component, hide: true)));
+            items.Add(MenuEntry($"Show only {entry.Component}", () => AddFilter(entry.Component, FilterField.Component, hide: false)));
+            items.Add(MenuEntry($"Hide {entry.Component}", () => AddFilter(entry.Component, FilterField.Component, hide: true)));
         }
 
         if (entry.Thread.Length > 0)
         {
-            items.Add(($"Show only thread {entry.Thread}", () => AddFilter(entry.Thread, FilterField.Thread, hide: false)));
+            items.Add(MenuEntry($"Show only thread {entry.Thread}", () => AddFilter(entry.Thread, FilterField.Thread, hide: false)));
         }
 
         if (entry.Timestamp is DateTime time)
         {
-            items.Add(("Show from this time", () => SetTimeRange(tab, time, tab.To)));
-            items.Add(("Show up to this time", () => SetTimeRange(tab, tab.From, time)));
+            items.Add(new Separator());
+            items.Add(MenuEntry("Show from this time", () => SetTimeRange(tab, time, tab.To)));
+            items.Add(MenuEntry("Show up to this time", () => SetTimeRange(tab, tab.From, time)));
         }
 
         ShowMenu(items);
@@ -1100,7 +1126,7 @@ public partial class MainWindow : Window
     {
         (string[] Files, bool Merge)? choice = OpenLogDialog.Show(
             this,
-            _active is null ? "Merge the selected files into one view" : "Merge into the current view");
+            _active is null ? "Merge the selected files into one tab" : "Merge into the current tab");
         if (choice is not null)
         {
             OpenFiles(choice.Value.Files, choice.Value.Merge);
