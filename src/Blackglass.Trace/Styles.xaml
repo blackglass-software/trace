@@ -274,6 +274,10 @@
             <DataTrigger Binding="{Binding Severity}" Value="Warning">
                 <Setter Property="Background" Value="{DynamicResource WarningRow}" />
             </DataTrigger>
+            <!-- A row of a side-by-side tab where this side has nothing at that moment. -->
+            <DataTrigger Binding="{Binding IsGap}" Value="True">
+                <Setter Property="Background" Value="{DynamicResource Surface}" />
+            </DataTrigger>
         </Style.Triggers>
     </Style>
 

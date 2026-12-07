@@ -133,7 +133,7 @@ public partial class MainWindow : Window
         ArgumentNullException.ThrowIfNull(e);
         if (e.Data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } files)
         {
-            // Dropping with Ctrl held adds the files to the current view instead of new tabs.
+            // Dropping with Ctrl held adds the files to the current tab instead of new tabs.
             OpenFiles(files, merge: (e.KeyStates & DragDropKeyStates.ControlKey) != 0);
         }
     }
@@ -191,7 +191,13 @@ public partial class MainWindow : Window
 
     private LogTabView AddTab()
     {
-        var tab = new LogTabView { Visibility = Visibility.Collapsed };
+        var tab = new LogTabView { Visibility = Visibility.Collapsed, Aligned = _settings.AlignByTime };
+        tab.AlignChanged += aligned =>
+        {
+            // The last choice is what the next side-by-side tab starts with.
+            _settings.AlignByTime = aligned;
+            _settings.Save();
+        };
         tab.Changed += () => OnTabChanged(tab);
         tab.SelectionChanged += () =>
         {
@@ -378,7 +384,13 @@ public partial class MainWindow : Window
                 MenuEntry("Close all tabs", () => CloseTabs(_tabs))),
             new Separator(),
             Submenu("Merge into", others.Count > 0, [.. others.Select(other => MenuEntry(other.Title, () => MergeTabs(tab, other)))]),
+            Submenu("Side by side with", others.Count > 0, [.. others.Select(other => MenuEntry(other.Title, () => ShowSideBySide(tab, other)))]),
         };
+
+        if (tab.IsSplit)
+        {
+            items.Add(MenuEntry("Merge the two sides", tab.MergeSides));
+        }
 
         if (tab.Sources.Count > 1)
         {
@@ -493,6 +505,21 @@ public partial class MainWindow : Window
 
         _active = into;
         CloseTab(from);
+    }
+
+    /// <summary>
+    /// Brings another tab's files into this one as a second pane on the right, so the two can
+    /// be read next to each other.
+    /// </summary>
+    private void ShowSideBySide(LogTabView tab, LogTabView beside)
+    {
+        foreach (string path in beside.Sources.Select(s => s.Path).ToList())
+        {
+            tab.AddFile(path, side: 1);
+        }
+
+        _active = tab;
+        CloseTab(beside);
     }
 
     private void MoveTab(LogTabView? tab, int step)
@@ -666,8 +693,19 @@ public partial class MainWindow : Window
             return;
         }
 
-        foreach (LogSource source in tab.Sources)
+        // In a side-by-side tab the files are listed under the side they are on.
+        bool split = tab.IsSplit;
+        int headed = -1;
+        foreach (LogSource source in split ? [.. tab.Sources.OrderBy(s => s.Side)] : tab.Sources)
         {
+            if (split && source.Side != headed)
+            {
+                headed = source.Side;
+                var heading = new TextBlock { Text = headed == 0 ? "Left" : "Right", Margin = new Thickness(4, headed == 0 ? 0 : 6, 0, 2), FontSize = 11 };
+                heading.SetResourceReference(TextBlock.ForegroundProperty, "TextDim");
+                FileList.Children.Add(heading);
+            }
+
             var box = new CheckBox { IsChecked = source.Visible };
             AutomationProperties.SetName(box, $"Show {source.Name}");
             box.Checked += (_, _) => tab.SetVisible(source, true);
@@ -704,6 +742,9 @@ public partial class MainWindow : Window
                         tab.RemoveFile(source);
                         OpenFiles([source.Path], merge: false);
                     }));
+                    items.Add(source.Side == 0
+                        ? MenuEntry("Show on the right", () => tab.SetSide(source, 1))
+                        : MenuEntry("Show on the left", () => tab.SetSide(source, 0)));
                     items.Add(new Separator());
                 }
 
@@ -1035,8 +1076,8 @@ public partial class MainWindow : Window
         else
         {
             string files = _active.Sources.Count == 1 ? "1 file" : string.Create(CultureInfo.CurrentCulture, $"{_active.Sources.Count} files");
-            string entries = view.Filtered || view.Count != view.Total
-                ? string.Create(CultureInfo.CurrentCulture, $"{view.Count:N0} of {view.Total:N0} entries shown")
+            string entries = view.Filtered || view.Shown != view.Total
+                ? string.Create(CultureInfo.CurrentCulture, $"{view.Shown:N0} of {view.Total:N0} entries shown")
                 : string.Create(CultureInfo.CurrentCulture, $"{view.Total:N0} entries");
             string busy = !view.Scanning ? string.Empty : $"     {(view.Reading ? "Reading" : "Working")}... {view.Percent}%";
             StatusText.Text = $"{files}     {entries}{busy}";
@@ -1204,13 +1245,15 @@ public partial class MainWindow : Window
                 {
                     Style = (Style)FindResource("ListButton"),
                     Content = new TextBlock { Text = path, TextTrimming = TextTrimming.CharacterEllipsis },
-                    ToolTip = path,
+                    ToolTip = "Click to open, Ctrl+click to merge",
                 };
                 AutomationProperties.SetName(button, path);
                 button.Click += (_, _) =>
                 {
+                    // With Ctrl held the log joins the current tab, as it does when dropping a file.
+                    bool merge = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
                     RecentPopup.IsOpen = false;
-                    OpenFiles([path], merge: false);
+                    OpenFiles([path], merge);
                 };
                 list.Items.Add(button);
             }

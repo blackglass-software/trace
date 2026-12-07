@@ -16,6 +16,7 @@ A fast, modern log viewer for Windows, built for the people who read CMTrace-for
 - **Follows logs as they are written,** including an entry that is only half on disk, and carries on if the log is truncated or replaced.
 - **Tabs, in one window.** Opening another log, from Explorer or anywhere else, adds a tab to the window you already have. A log that is already open is brought forward, never opened twice.
 - **Merged tabs.** Put several logs in one tab and read them as a single timeline. Tick boxes show and hide each file.
+- **Side by side.** Put two logs next to each other in one tab and line them up by time: entries from the same moment sit level, and a blank row shows where one log has nothing while the other is busy. Both sides scroll together.
 - **Filtering that never gets in your way.** Type in the quick filter and the view updates in the background without taking focus from the box. Keep a filter with `+`, and switch each kept filter between showing and hiding its matches.
 - **Filters from what you are looking at.** Right-click an entry to show only or hide its component, show only its thread, or show everything after or before its time. Three switches show or hide information, warnings and errors.
 - **Find** steps through matches without hiding the entries around them.
@@ -39,7 +40,9 @@ UTF-8, UTF-16 and ANSI files are all read. Entries that span several lines, are 
 | To | Do this |
 | --- | --- |
 | Open logs | `Ctrl+O`, or drop files on the window. Tick "Merge into the current tab" in the Open dialog, or hold `Ctrl` while dropping, to add them to the current tab. |
+| Open a recent log | Click it in the Recent list. `Ctrl`+click merges it into the current tab. |
 | Merge two open tabs | Hold `Ctrl` and drag one tab onto the other, or right-click a tab and use "Merge into". |
+| Show two logs side by side | Right-click a tab and use "Side by side with", or right-click a file under "Files in this tab" and choose "Show on the right". Untick "Align by time" to scroll each side on its own. "Merge the two sides" puts them back into one timeline. |
 | Split a merged tab | Right-click the tab and choose "Split into separate tabs", or right-click one file under "Files in this tab" and choose "Move to its own tab". |
 | Reorder tabs | Drag them, or `Ctrl+Shift+PageUp` and `Ctrl+Shift+PageDown`. |
 | Switch and close tabs | `Ctrl+Tab`, `Ctrl+W`, or middle-click a tab. `Ctrl+Shift+W` closes every tab. |

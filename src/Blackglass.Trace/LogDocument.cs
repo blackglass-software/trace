@@ -8,7 +8,11 @@ namespace Blackglass.Trace;
 /// <summary>One log file inside a tab.</summary>
 internal sealed class LogSource(int id, string path)
 {
+    /// <summary>Stands in for the file of a row that has no entry: a gap in a side-by-side tab.</summary>
+    public static readonly LogSource None = new(0, string.Empty);
+
     private volatile bool _visible = true;
+    private volatile int _side;
 
     public int Id { get; } = id;
 
@@ -22,6 +26,13 @@ internal sealed class LogSource(int id, string path)
     {
         get => _visible;
         set => _visible = value;
+    }
+
+    /// <summary>Which pane of a side-by-side tab the file is shown in: 0 for the left, 1 for the right.</summary>
+    public int Side
+    {
+        get => _side;
+        set => _side = value;
     }
 
     /// <summary>The open file, once the background worker has opened it.</summary>
@@ -83,8 +94,14 @@ internal sealed class ViewMap
 
     public int[] Tail { get; init; } = [];
 
-    /// <summary>For a merged view: the source and entry of each row, packed together.</summary>
+    /// <summary>
+    /// For a merged view: the source and entry of each row, packed together. In a side-by-side
+    /// tab a row may instead hold <see cref="RowAligner.Gap"/>, meaning nothing is shown there.
+    /// </summary>
     public ChunkedList<long>? Order { get; init; }
+
+    /// <summary>The one row that is a gap now but may still be given an entry, or -1.</summary>
+    public int OpenRow { get; init; } = -1;
 
     /// <summary>How many rows of <see cref="Order"/> this view uses. The list itself keeps growing.</summary>
     public int OrderCount { get; init; }
@@ -107,12 +124,15 @@ internal sealed class ViewMap
         return Pack(Single, Matches is null ? viewIndex : viewIndex < MatchCount ? Matches[viewIndex] : Tail[viewIndex - MatchCount]);
     }
 
+    /// <summary>The file and entry a row shows. A gap gives <see cref="LogSource.None"/>.</summary>
     public (LogSource Source, int Entry) Resolve(int viewIndex)
     {
         if (Order is not null)
         {
             long packed = viewIndex < OrderCount ? Order[viewIndex] : OrderTail[viewIndex - OrderCount];
-            return (Sources[(int)(packed >> 32)], (int)(packed & 0xFFFFFFFF));
+            return packed == RowAligner.Gap
+                ? (LogSource.None, -1)
+                : (Sources[(int)(packed >> 32)], (int)(packed & 0xFFFFFFFF));
         }
 
         LogSource source = Sources[Single];
@@ -184,6 +204,9 @@ internal sealed class ViewMap
     }
 }
 
+/// <summary>The right-hand pane of a side-by-side tab.</summary>
+internal sealed record SideView(ViewMap Map, byte[] Strip, bool Structured);
+
 /// <summary>What a tab should currently show, produced by its background worker.</summary>
 internal sealed record ViewSnapshot(
     ViewMap Map,
@@ -199,6 +222,12 @@ internal sealed record ViewSnapshot(
 
     /// <summary>How far through the background work is, while <see cref="Scanning"/>.</summary>
     public int Percent { get; init; } = 100;
+
+    /// <summary>The right-hand pane, when the tab is side by side. <see cref="Map"/> is then the left.</summary>
+    public SideView? Right { get; init; }
+
+    /// <summary>How many entries are shown, not counting the gaps of a side-by-side tab.</summary>
+    public int Shown { get; init; }
 
     public LogSource[] Sources => Map.Sources;
 
@@ -250,15 +279,18 @@ internal sealed class LogDocument : IDisposable
 
     // Worker state.
     private ViewFilter _filter = ViewFilter.Empty;
-    private long _stripBuiltAt;
     private int _filterId;
     private string _mapKey = string.Empty;
     private int _mapId;
     private ChunkedList<long>? _order;
     private long _lastMergedTime;
     private ViewSnapshot? _last;
-    private byte[] _strip = [];
-    private (int MapId, int Count, long Summarised) _stripFor = (-1, -1, -1);
+    private bool _align = true;
+    private bool _split;
+    private RowAligner? _aligner;
+    private readonly byte[][] _strip = [[], []];
+    private readonly long[] _stripBuiltAt = new long[2];
+    private readonly (int MapId, int Count, long Summarised)[] _stripFor = [(-1, -1, -1), (-1, -1, -1)];
 
     public LogDocument(Dispatcher dispatcher, Action<LogDocument, ViewSnapshot> onView)
     {
@@ -268,14 +300,14 @@ internal sealed class LogDocument : IDisposable
     }
 
     /// <summary>Adds a file to the tab. Returns the existing source if it is already there.</summary>
-    public LogSource? AddSource(string path, IReadOnlyCollection<LogSource> existing)
+    public LogSource? AddSource(string path, IReadOnlyCollection<LogSource> existing, int side)
     {
         if (existing.Any(s => string.Equals(s.Path, path, StringComparison.OrdinalIgnoreCase)))
         {
             return null;
         }
 
-        var source = new LogSource(Interlocked.Increment(ref _nextSourceId), path);
+        var source = new LogSource(Interlocked.Increment(ref _nextSourceId), path) { Side = side };
         Post(() => _sources.Add(source));
         return source;
     }
@@ -290,6 +322,12 @@ internal sealed class LogDocument : IDisposable
     });
 
     public void SetVisible(LogSource source, bool visible) => Post(() => source.Visible = visible);
+
+    /// <summary>Moves a file to the left (0) or right (1) pane.</summary>
+    public void SetSide(LogSource source, int side) => Post(() => source.Side = side);
+
+    /// <summary>Whether the two panes of a side-by-side tab are lined up by time.</summary>
+    public void SetAlign(bool align) => Post(() => _align = align);
 
     public void SetFilter(ViewFilter filter) => Post(() =>
     {
@@ -314,16 +352,15 @@ internal sealed class LogDocument : IDisposable
     /// Looks for the next or previous row containing <paramref name="text"/>, starting after
     /// <paramref name="from"/> and wrapping round. Returns -1 if nothing matches.
     /// </summary>
-    public static int Find(ViewSnapshot view, string text, int from, bool forward, CancellationToken cancellation)
+    public static int Find(ViewMap map, string text, int from, bool forward, CancellationToken cancellation)
     {
-        int count = view.Count;
+        int count = map.Count;
         if (count == 0 || text.Length == 0)
         {
             return -1;
         }
 
         LogFilter filter = LogFilter.Containing(text);
-        ViewMap map = view.Map;
         const int Chunk = 20_000;
 
         // Search the rows after (or before) the start first, then wrap round to the rest.
@@ -360,6 +397,11 @@ internal sealed class LogDocument : IDisposable
                     for (int i = a; i < b; i++)
                     {
                         long packed = map.Packed(i);
+                        if (packed == RowAligner.Gap)
+                        {
+                            continue;
+                        }
+
                         int source = (int)(packed >> 32);
                         int entry = (int)(packed & 0xFFFFFFFF);
                         spans[source] = spans.TryGetValue(source, out (int First, int Last) span)
@@ -608,8 +650,11 @@ internal sealed class LogDocument : IDisposable
             }
         }
 
+        // A tab is side by side once any of its files has been put on the right.
+        bool split = sources.Any(s => s.Side == 1);
+        _split = split;
         bool filtered = !_filter.IsEmpty;
-        string key = string.Join(',', visible.Select(i => $"{sources[i].Id}:{sources[i].Generation}")) + $"|{_filterId}";
+        string key = string.Join(',', visible.Select(i => $"{sources[i].Id}:{sources[i].Generation}:{sources[i].Side}")) + $"|{_filterId}|{split}|{_align}";
         if (key != _mapKey)
         {
             _mapKey = key;
@@ -618,14 +663,18 @@ internal sealed class LogDocument : IDisposable
         }
 
         ViewMap map;
+        ViewMap? right = null;
+        int shown;
         bool scanning = false;
         bool provisional = false;
 
         if (visible.Count == 0)
         {
             map = new ViewMap { Id = _mapId, Sources = sources };
+            right = split ? map : null;
+            shown = 0;
         }
-        else if (visible.Count == 1)
+        else if (visible.Count == 1 && !split)
         {
             LogSource source = sources[visible[0]];
             LogFile file = source.File!;
@@ -657,6 +706,8 @@ internal sealed class LogDocument : IDisposable
                     Count = matchCount + tail.Count,
                 };
             }
+
+            shown = map.Count;
         }
         else
         {
@@ -708,15 +759,24 @@ internal sealed class LogDocument : IDisposable
 
             provisional = tail.Count > 0;
             int orderCount = _order!.Count;
-            map = new ViewMap
+            shown = orderCount + tail.Count;
+            if (split)
             {
-                Id = _mapId,
-                Sources = sources,
-                Order = _order,
-                OrderCount = orderCount,
-                OrderTail = [.. tail],
-                Count = orderCount + tail.Count,
-            };
+                map = SideMap(sources, 0, tail);
+                right = SideMap(sources, 1, tail);
+            }
+            else
+            {
+                map = new ViewMap
+                {
+                    Id = _mapId,
+                    Sources = sources,
+                    Order = _order,
+                    OrderCount = orderCount,
+                    OrderTail = [.. tail],
+                    Count = orderCount + tail.Count,
+                };
+            }
         }
 
         // How far through the work is: reading the files first, then summarising and filtering.
@@ -741,16 +801,68 @@ internal sealed class LogDocument : IDisposable
             : reading ? (length == 0 ? 0 : (double)indexed / length)
             : (wanted == 0 ? 0 : (double)done / wanted);
 
-        return new ViewSnapshot(map, total, filtered, scanning, provisional, structured, BuildStrip(map, scanning))
+        if (right is not null)
+        {
+            // Each pane lays out its columns for the kind of logs it holds.
+            structured = visible.Any(i => sources[i].Side == 0 && sources[i].Structured);
+        }
+
+        return new ViewSnapshot(map, total, filtered, scanning, provisional, structured, BuildStrip(map, scanning, 0))
         {
             Reading = reading,
             Percent = (int)Math.Clamp(progress * 100, 0, 100),
+            Shown = shown,
+            Right = right is null ? null : new SideView(
+                right,
+                BuildStrip(right, scanning, 1),
+                visible.Any(i => sources[i].Side == 1 && sources[i].Structured)),
+        };
+    }
+
+    /// <summary>
+    /// The rows of one pane of a side-by-side tab. Entries still being written go at the end,
+    /// the left pane's first, each with a gap beside it when the panes are lined up.
+    /// </summary>
+    private ViewMap SideMap(LogSource[] sources, int side, List<long> tail)
+    {
+        RowAligner aligner = _aligner!;
+        ChunkedList<long> rows = aligner.Rows(side);
+        int count = rows.Count;
+        var mine = new List<long>();
+        if (aligner.Align)
+        {
+            foreach (int turn in new[] { 0, 1 })
+            {
+                foreach (long packed in tail)
+                {
+                    if (sources[(int)(packed >> 32)].Side == turn)
+                    {
+                        mine.Add(turn == side ? packed : RowAligner.Gap);
+                    }
+                }
+            }
+        }
+        else
+        {
+            mine.AddRange(tail.Where(packed => sources[(int)(packed >> 32)].Side == side));
+        }
+
+        return new ViewMap
+        {
+            Id = _mapId,
+            Sources = sources,
+            Order = rows,
+            OrderCount = count,
+            OrderTail = [.. mine],
+            Count = count + mine.Count,
+            OpenRow = aligner.OpenGapSide == side ? count - 1 : -1,
         };
     }
 
     private void StartMerge(LogSource[] sources, List<int> visible)
     {
         _order = new ChunkedList<long>();
+        _aligner = _split ? new RowAligner(_align, RowAligner.DefaultTolerance) : null;
         _lastMergedTime = long.MinValue;
         foreach (int i in visible)
         {
@@ -811,31 +923,35 @@ internal sealed class LogDocument : IDisposable
                 return false;
             }
 
-            _order!.Add(ViewMap.Pack(best, bestEntry));
+            long packed = ViewMap.Pack(best, bestEntry);
+            _order!.Add(packed);
+            _aligner?.Add(sources[best].Side, packed, bestTime);
             sources[best].MergedTo++;
             _lastMergedTime = bestTime;
         }
     }
 
     /// <summary>Summarises where the warnings and errors are, for the strip beside the scroll bar.</summary>
-    private byte[] BuildStrip(ViewMap map, bool busy)
+    private byte[] BuildStrip(ViewMap map, bool busy, int side)
     {
         // While a large file is still loading, redraw the strip now and then rather than on every pass.
-        if (busy && _strip.Length > 0 && Environment.TickCount64 - _stripBuiltAt < 700)
+        if (busy && _strip[side].Length > 0 && Environment.TickCount64 - _stripBuiltAt[side] < 700)
         {
-            return _strip;
+            return _strip[side];
         }
 
-        _stripBuiltAt = Environment.TickCount64;
+        _stripBuiltAt[side] = Environment.TickCount64;
         long summarised = 0;
         foreach (LogSource source in map.Sources)
         {
             summarised += source.Severities.Count;
         }
 
-        if (_stripFor == (map.Id, map.Count, summarised))
+        // A gap that has since been given an entry changes neither count, so that is checked too.
+        (int, int, long) state = (map.Id, map.Count, summarised + map.OpenRow);
+        if (_stripFor[side] == state)
         {
-            return _strip;
+            return _strip[side];
         }
 
         var strip = new byte[StripBuckets];
@@ -843,7 +959,7 @@ internal sealed class LogDocument : IDisposable
         for (int i = 0; i < count; i++)
         {
             (LogSource source, int entry) = map.Resolve(i);
-            if (entry < source.Severities.Count)
+            if (entry >= 0 && entry < source.Severities.Count)
             {
                 byte severity = source.Severities[entry];
                 if (severity != 0)
@@ -857,8 +973,8 @@ internal sealed class LogDocument : IDisposable
             }
         }
 
-        _strip = strip;
-        _stripFor = (map.Id, map.Count, summarised);
+        _strip[side] = strip;
+        _stripFor[side] = state;
         return strip;
     }
 
@@ -878,7 +994,16 @@ internal sealed class LogDocument : IDisposable
             last.Sources.SequenceEqual(view.Sources) &&
             last.Sources.Select(s => s.Error).SequenceEqual(view.Sources.Select(s => s.Error)) &&
             last.Map.Tail.AsSpan().SequenceEqual(view.Map.Tail) &&
-            last.Map.OrderTail.AsSpan().SequenceEqual(view.Map.OrderTail);
+            last.Map.OrderTail.AsSpan().SequenceEqual(view.Map.OrderTail) &&
+            last.Map.OpenRow == view.Map.OpenRow &&
+            last.Shown == view.Shown &&
+            (last.Right is null) == (view.Right is null) &&
+            (view.Right is null || (
+                last.Right!.Map.Count == view.Right.Map.Count &&
+                last.Right.Map.OpenRow == view.Right.Map.OpenRow &&
+                last.Right.Structured == view.Right.Structured &&
+                ReferenceEquals(last.Right.Strip, view.Right.Strip) &&
+                last.Right.Map.OrderTail.AsSpan().SequenceEqual(view.Right.Map.OrderTail)));
 
         if (!same)
         {

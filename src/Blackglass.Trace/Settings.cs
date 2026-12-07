@@ -46,6 +46,9 @@ internal sealed class Settings
 
     public List<SavedFilter> Filters { get; set; } = [];
 
+    /// <summary>Whether side-by-side tabs start with their two panes lined up by time.</summary>
+    public bool AlignByTime { get; set; } = true;
+
     private static string FilePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Blackglass",

@@ -28,6 +28,9 @@ internal sealed class LogRow
 
     public LogSource Source { get; }
 
+    /// <summary>True for a row of a side-by-side tab where this side has nothing to show.</summary>
+    public bool IsGap => ReferenceEquals(Source, LogSource.None);
+
     public int Index { get; }
 
     public int ViewIndex { get; }
@@ -50,6 +53,10 @@ internal sealed class LogRow
         obj is LogRow other && ReferenceEquals(other.Source, Source) && other.Index == Index && other.Generation == Generation;
 
     public override int GetHashCode() => HashCode.Combine(Source.Id, Index, Generation);
+
+    /// <summary>An empty row. Each one is told apart by where it is in the view.</summary>
+    public static LogRow Gap(int viewIndex, int mapId) =>
+        new(LogSource.None, -1 - viewIndex, viewIndex, mapId, new LogEntry { Message = string.Empty });
 
     /// <summary>Flattens a message onto one line so every row has the same height.</summary>
     private static string SingleLine(string message)
@@ -99,7 +106,8 @@ internal sealed class RowList : IList, INotifyCollectionChanged, INotifyProperty
     private const int MaxCachedRows = 4000;
 
     private readonly Dictionary<int, LogRow> _cache = [];
-    private ViewSnapshot? _view;
+    private ViewMap? _view;
+    private bool _provisional;
     private int _count;
 
     public event NotifyCollectionChangedEventHandler? CollectionChanged;
@@ -122,25 +130,38 @@ internal sealed class RowList : IList, INotifyCollectionChanged, INotifyProperty
         set => throw new NotSupportedException();
     }
 
-    /// <summary>Switches to a new view. Returns true if existing rows may have moved or changed.</summary>
-    public bool Apply(ViewSnapshot? view)
+    /// <summary>
+    /// Switches to a new view. Returns true if existing rows may have moved or changed.
+    /// <paramref name="provisional"/> says the last rows are still being written and may change.
+    /// </summary>
+    public bool Apply(ViewMap? view, bool provisional)
     {
-        ViewSnapshot? old = _view;
+        ViewMap? old = _view;
         int oldCount = _count;
         int newCount = view?.Count ?? 0;
 
         bool appendOnly =
             old is not null && view is not null &&
-            old.Map.Id == view.Map.Id &&
-            !old.Provisional &&
+            old.Id == view.Id &&
+            !_provisional &&
             newCount >= oldCount &&
             newCount - oldCount <= MaxIncrementalAdds;
 
         _view = view;
+        _provisional = provisional;
         _count = newCount;
 
         if (appendOnly)
         {
+            // The one gap that was still waiting for an entry may have been given it.
+            int open = old!.OpenRow;
+            if (open >= 0 && open < oldCount && view!.Packed(open) != RowAligner.Gap)
+            {
+                _cache.Remove(open);
+                CollectionChanged?.Invoke(this, new NotifyCollectionChangedEventArgs(
+                    NotifyCollectionChangedAction.Replace, GetRow(open), LogRow.Gap(open, view.Id), open));
+            }
+
             for (int i = oldCount; i < newCount; i++)
             {
                 CollectionChanged?.Invoke(this, new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, GetRow(i), i));
@@ -161,7 +182,7 @@ internal sealed class RowList : IList, INotifyCollectionChanged, INotifyProperty
     }
 
     /// <summary>Finds where an entry sits in the current view, or -1 if it is not shown.</summary>
-    public int IndexOfEntry(LogSource source, int entry) => _view?.Map.IndexOf(source, entry) ?? -1;
+    public int IndexOfEntry(LogSource source, int entry) => _view?.IndexOf(source, entry) ?? -1;
 
     public int IndexOf(object? value)
     {
@@ -170,9 +191,9 @@ internal sealed class RowList : IList, INotifyCollectionChanged, INotifyProperty
             return -1;
         }
 
-        return row.MapId == _view.Map.Id && row.ViewIndex < _count
+        return row.MapId == _view.Id && row.ViewIndex < _count
             ? row.ViewIndex
-            : _view.Map.IndexOf(row.Source, row.Index);
+            : _view.IndexOf(row.Source, row.Index);
     }
 
     public bool Contains(object? value) => IndexOf(value) >= 0;
@@ -205,7 +226,7 @@ internal sealed class RowList : IList, INotifyCollectionChanged, INotifyProperty
 
     private LogRow GetRow(int viewIndex)
     {
-        ViewSnapshot? view = _view;
+        ViewMap? view = _view;
         ArgumentOutOfRangeException.ThrowIfNegative(viewIndex);
         if (view is null || viewIndex >= _count)
         {
@@ -217,12 +238,13 @@ internal sealed class RowList : IList, INotifyCollectionChanged, INotifyProperty
             return row;
         }
 
-        (LogSource source, int entryIndex) = view.Map.Resolve(viewIndex);
+        (LogSource source, int entryIndex) = view.Resolve(viewIndex);
         LogEntry entry;
         bool failed = false;
         try
         {
-            entry = source.File?.GetEntry(entryIndex) ?? new LogEntry { Message = string.Empty };
+            entry = entryIndex < 0 ? new LogEntry { Message = string.Empty }
+                : source.File?.GetEntry(entryIndex) ?? new LogEntry { Message = string.Empty };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException or ArgumentOutOfRangeException or InvalidOperationException)
         {
@@ -232,7 +254,7 @@ internal sealed class RowList : IList, INotifyCollectionChanged, INotifyProperty
             failed = true;
         }
 
-        row = new LogRow(source, entryIndex, viewIndex, view.Map.Id, entry);
+        row = entryIndex < 0 ? LogRow.Gap(viewIndex, view.Id) : new LogRow(source, entryIndex, viewIndex, view.Id, entry);
         if (_cache.Count >= MaxCachedRows)
         {
             _cache.Clear();

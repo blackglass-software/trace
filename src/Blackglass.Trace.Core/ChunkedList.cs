@@ -26,6 +26,14 @@ public sealed class ChunkedList<T>
         }
     }
 
+    /// <summary>Replaces an item that is already in the list. Only the appending thread may do this.</summary>
+    public void Set(int index, T item)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, _count);
+        _chunks[index >> Shift][index & Mask] = item;
+    }
+
     public void Add(T item)
     {
         int count = _count;
