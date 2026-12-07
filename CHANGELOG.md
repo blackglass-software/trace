@@ -2,7 +2,13 @@
 
 All notable changes to Blackglass Trace are recorded here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Logs kept in step by OneDrive or another sync tool now update as they change. The sync tool replaces the file with a new copy, and the viewer used to keep watching the old one until the log was reopened.
+- The tab menu gains Show in Explorer, Copy path and a Close multiple menu with Close other tabs, Close all to the left and Close all to the right. Files under Open files have Show in Explorer and Copy path too.
+
 ## 0.1.0
+
 
 The first release.
 

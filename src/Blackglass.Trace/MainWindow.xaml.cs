@@ -341,19 +341,74 @@ public partial class MainWindow : Window
             items.Add(($"Merge into {other.Title}", () => MergeTabs(tab, other)));
         }
 
+        if (tab.Sources.Count > 0)
+        {
+            items.Add(("Show in Explorer", () => ShowInExplorer(tab.Sources[0].Path)));
+            items.Add(("Copy path", () => CopyText(string.Join(Environment.NewLine, tab.Sources.Select(s => s.Path)))));
+        }
+
         items.Add(("Close", () => CloseTab(tab)));
         if (_tabs.Count > 1)
         {
-            items.Add(("Close other tabs", () =>
+            // Choosing this swaps the menu for the ways of closing several tabs at once.
+            items.Add(("Close multiple...", () =>
             {
-                foreach (LogTabView other in _tabs.Where(t => !ReferenceEquals(t, tab)).ToList())
+                int index = _tabs.IndexOf(tab);
+                var several = new List<(string, Action)> { ("Close other tabs", () => CloseTabs(_tabs.Where(t => !ReferenceEquals(t, tab)))) };
+                if (index > 0)
                 {
-                    CloseTab(other);
+                    several.Add(("Close all to the left", () => CloseTabs(_tabs.Take(index))));
                 }
+
+                if (index >= 0 && index < _tabs.Count - 1)
+                {
+                    several.Add(("Close all to the right", () => CloseTabs(_tabs.Skip(index + 1))));
+                }
+
+                _ = Dispatcher.BeginInvoke(() => ShowMenu(several));
             }));
+
         }
 
         ShowMenu(items);
+    }
+
+    private void CloseTabs(IEnumerable<LogTabView> tabs)
+    {
+        foreach (LogTabView tab in tabs.ToList())
+        {
+            CloseTab(tab);
+        }
+    }
+
+    /// <summary>Opens the file's folder in Explorer with the file selected.</summary>
+    private void ShowInExplorer(string path)
+    {
+        try
+        {
+            using var explorer = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"/select,\"{path}\"",
+                UseShellExecute = false,
+            });
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or System.IO.IOException)
+        {
+            StatusText.Text = $"Explorer could not be opened: {ex.Message}";
+        }
+    }
+
+    private static void CopyText(string text)
+    {
+        try
+        {
+            Clipboard.SetText(text);
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            // Another application is holding the clipboard open. Nothing useful to do about it.
+        }
     }
 
     /// <summary>Shows a small menu at the pointer.</summary>
@@ -590,18 +645,26 @@ public partial class MainWindow : Window
             };
 
             Grid row = ListRow(box, name, close, source.Error is null ? source.Path : $"{source.Path}\n{source.Error}");
-            if (tab.Sources.Count > 1)
+            row.MouseRightButtonUp += (_, e) =>
             {
-                row.MouseRightButtonUp += (_, e) =>
+                var items = new List<(string, Action)>
                 {
-                    ShowMenu([("Open in its own tab", () =>
+                    ("Show in Explorer", () => ShowInExplorer(source.Path)),
+                    ("Copy path", () => CopyText(source.Path)),
+                };
+                if (tab.Sources.Count > 1)
+                {
+                    items.Add(("Open in its own tab", () =>
                     {
                         tab.RemoveFile(source);
                         OpenFiles([source.Path], merge: false);
-                    })]);
-                    e.Handled = true;
-                };
-            }
+                    }));
+                }
+
+                ShowMenu(items);
+                e.Handled = true;
+            };
+
 
             FileList.Children.Add(row);
         }

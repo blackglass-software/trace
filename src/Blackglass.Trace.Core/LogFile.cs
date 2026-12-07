@@ -23,7 +23,10 @@ public sealed class LogFile : IDisposable
 {
     private const int InitialBufferSize = 1024 * 1024;
 
-    private readonly SafeFileHandle _handle;
+    // The handle is swapped when the file at the path is replaced by another, as sync tools do.
+    // The handle it replaced is kept open one swap longer, for any read still using it.
+    private SafeFileHandle _handle;
+    private SafeFileHandle? _retiredHandle;
     private readonly Lock _refreshGate = new();
     private readonly ChunkedList<EntryPosition> _committed = new();
     private readonly List<BufferSpan> _found = [];
@@ -114,6 +117,7 @@ public sealed class LogFile : IDisposable
 
         lock (_refreshGate)
         {
+            ReopenIfReplaced();
             long length = RandomAccess.GetLength(_handle);
             Volatile.Write(ref _length, length);
             int countBefore = Count;
@@ -415,6 +419,7 @@ public sealed class LogFile : IDisposable
         {
             _disposed = true;
             _handle.Dispose();
+            _retiredHandle?.Dispose();
         }
     }
 
@@ -455,8 +460,150 @@ public sealed class LogFile : IDisposable
         Volatile.Write(ref _committedTo, preamble);
     }
 
+    /// <summary>
+    /// Notices when the file at the path is no longer the file that is open. OneDrive and other
+    /// sync tools update a file by putting a new copy in its place, which leaves the open handle
+    /// watching the old copy for ever. The new copy is opened instead, and if it carries on from
+    /// what was already read, as a log that has only grown does, nothing already shown moves.
+    /// </summary>
+    private void ReopenIfReplaced()
+    {
+        SafeFileHandle current = _handle;
+        SafeFileHandle fresh;
+        try
+        {
+            var info = new FileInfo(Path);
+            if (!info.Exists ||
+                (info.Length == RandomAccess.GetLength(current) && info.CreationTimeUtc == File.GetCreationTimeUtc(current)))
+            {
+                return;
+            }
+
+            fresh = File.OpenHandle(Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Mid-replacement, or the share is briefly out of reach. Look again next time.
+            return;
+        }
+
+        bool swap;
+        bool continues;
+        try
+        {
+            if (IsSameFile(current, fresh))
+            {
+                // Still the same file. Only change handle if the old one has stopped seeing it grow.
+                swap = RandomAccess.GetLength(fresh) > RandomAccess.GetLength(current);
+                continues = true;
+            }
+            else
+            {
+                swap = true;
+                continues = ContinuesFrom(current, fresh);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            swap = false;
+            continues = false;
+        }
+
+        if (!swap)
+        {
+            fresh.Dispose();
+            return;
+        }
+
+        _retiredHandle?.Dispose();
+        _retiredHandle = current;
+        _handle = fresh;
+        if (!continues)
+        {
+            Reset();
+        }
+    }
+
+    /// <summary>True if the new file starts with everything already indexed from the old one.</summary>
+    private bool ContinuesFrom(SafeFileHandle old, SafeFileHandle fresh)
+    {
+        long indexed = _committedTo;
+        if (indexed == 0 || RandomAccess.GetLength(fresh) < indexed)
+        {
+            return false;
+        }
+
+        // Comparing the start and the end of what was read is enough to tell a log that grew
+        // from a different file that happens to be longer.
+        const int Sample = 4096;
+        int size = (int)Math.Min(Sample, indexed);
+        byte[] a = new byte[size];
+        byte[] b = new byte[size];
+        foreach (long offset in new[] { 0L, indexed - size })
+        {
+            if (ReadFully(old, a, offset) != size || ReadFully(fresh, b, offset) != size || !a.AsSpan().SequenceEqual(b))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static int ReadFully(SafeFileHandle handle, byte[] buffer, long offset)
+    {
+        int total = 0;
+        while (total < buffer.Length)
+        {
+            int read = RandomAccess.Read(handle, buffer.AsSpan(total), offset + total);
+            if (read == 0)
+            {
+                break;
+            }
+
+            total += read;
+        }
+
+        return total;
+    }
+
+    private static bool IsSameFile(SafeFileHandle a, SafeFileHandle b)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        return GetFileInformationByHandle(a, out FileIdentity first)
+            && GetFileInformationByHandle(b, out FileIdentity second)
+            && first.VolumeSerialNumber == second.VolumeSerialNumber
+            && first.FileIndexHigh == second.FileIndexHigh
+            && first.FileIndexLow == second.FileIndexLow;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileIdentity information);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileIdentity
+    {
+        public uint FileAttributes;
+        public long CreationTime;
+        public long LastAccessTime;
+        public long LastWriteTime;
+        public uint VolumeSerialNumber;
+        public uint FileSizeHigh;
+        public uint FileSizeLow;
+        public uint NumberOfLinks;
+        public uint FileIndexHigh;
+        public uint FileIndexLow;
+    }
+
     private void Reset()
     {
+
         Volatile.Write(ref _tail, []);
         _committed.Clear();
         _scanner = null;

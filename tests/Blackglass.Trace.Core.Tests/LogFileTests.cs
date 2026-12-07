@@ -145,7 +145,50 @@ public sealed class LogFileTests : IDisposable
     }
 
     [Fact]
+    public void Follows_a_file_that_a_sync_tool_replaces_with_a_longer_copy()
+    {
+        string start = Entry("one") + "\r\n" + Entry("two") + "\r\n";
+        File.WriteAllText(_path, start);
+        using LogFile file = LogFile.Open(_path);
+        int generation = file.Generation;
+
+        // What OneDrive does: write the new version beside the file, then put it in its place.
+        string incoming = _path + ".incoming";
+        File.WriteAllText(incoming, start + Entry("three") + "\r\n");
+        File.Move(incoming, _path, overwrite: true);
+
+        Assert.True(file.Refresh());
+        Assert.Equal(["one", "two", "three"], Messages(file));
+        Assert.Equal(generation, file.Generation);
+
+        // And again, to be sure the second replacement is followed as well as the first.
+        File.WriteAllText(incoming, start + Entry("three") + "\r\n" + Entry("four") + "\r\n");
+        File.Move(incoming, _path, overwrite: true);
+
+        Assert.True(file.Refresh());
+        Assert.Equal(["one", "two", "three", "four"], Messages(file));
+        Assert.Equal(generation, file.Generation);
+    }
+
+    [Fact]
+    public void A_file_replaced_by_different_content_is_read_again_from_the_start()
+    {
+        File.WriteAllText(_path, Entry("old one") + "\r\n" + Entry("old two") + "\r\n");
+        using LogFile file = LogFile.Open(_path);
+        int generation = file.Generation;
+
+        string incoming = _path + ".incoming";
+        File.WriteAllText(incoming, Entry("a different log") + "\r\n" + Entry("with more") + "\r\n" + Entry("entries than before") + "\r\n");
+        File.Move(incoming, _path, overwrite: true);
+
+        Assert.True(file.Refresh());
+        Assert.Equal(["a different log", "with more", "entries than before"], Messages(file));
+        Assert.NotEqual(generation, file.Generation);
+    }
+
+    [Fact]
     public void Does_not_lock_the_file_against_writers_renames_or_deletion()
+
     {
         File.WriteAllText(_path, Entry("one") + "\r\n");
         using LogFile file = LogFile.Open(_path);
