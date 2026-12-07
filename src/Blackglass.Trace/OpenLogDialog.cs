@@ -14,21 +14,21 @@ internal static class OpenLogDialog
     private const uint SigdnFileSystemPath = 0x80058000;
 
     /// <summary>Returns the chosen files and whether to merge them, or null if cancelled.</summary>
-    public static (string[] Files, bool Merge)? Show(Window owner, string mergeLabel)
+    public static (string[] Files, bool Merge)? Show(Window owner, string mergeLabel, string? startFolder)
     {
         try
         {
-            return ShowNative(owner, mergeLabel);
+            return ShowNative(owner, mergeLabel, startFolder);
         }
         catch (Exception ex) when (ex is COMException or InvalidCastException or NotSupportedException)
         {
             // The customised dialog is not available. Fall back to the plain one, without merging.
-            var dialog = new Microsoft.Win32.OpenFileDialog { Title = "Open log files", Filter = "Log files|*.log;*.lo_;*.txt|All files|*.*", Multiselect = true };
+            var dialog = new Microsoft.Win32.OpenFileDialog { Title = "Open log files", Filter = "Log files|*.log;*.lo_;*.txt|All files|*.*", Multiselect = true, InitialDirectory = startFolder ?? string.Empty };
             return dialog.ShowDialog(owner) == true ? (dialog.FileNames, false) : null;
         }
     }
 
-    private static (string[] Files, bool Merge)? ShowNative(Window owner, string mergeLabel)
+    private static (string[] Files, bool Merge)? ShowNative(Window owner, string mergeLabel, string? startFolder)
     {
         var dialog = (IFileOpenDialog)new FileOpenDialogClass();
         try
@@ -42,6 +42,17 @@ internal static class OpenLogDialog
                 new() { Name = "All files (*.*)", Pattern = "*.*" },
             ];
             dialog.SetFileTypes((uint)filters.Length, filters);
+
+            // Start where the user is already working. Without this Windows falls back to wherever
+            // the program happened to be started from, which can be the Windows system folder.
+            if (startFolder is not null)
+            {
+                Guid shellItem = typeof(IShellItem).GUID;
+                if (SHCreateItemFromParsingName(startFolder, IntPtr.Zero, ref shellItem, out IShellItem? folder) == 0 && folder is not null)
+                {
+                    dialog.SetFolder(folder);
+                }
+            }
 
             var customise = (IFileDialogCustomize)dialog;
             customise.AddCheckButton(MergeCheckBox, mergeLabel, false);
@@ -84,6 +95,10 @@ internal static class OpenLogDialog
         [MarshalAs(UnmanagedType.LPWStr)]
         public string Pattern;
     }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern int SHCreateItemFromParsingName(string path, IntPtr bindContext, ref Guid interfaceId, [MarshalAs(UnmanagedType.Interface)] out IShellItem? item);
 
     [ComImport]
     [Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")]

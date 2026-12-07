@@ -7,6 +7,8 @@ All notable changes to Blackglass Trace are recorded here. Versions follow [Sema
 - Logs kept in step by OneDrive or another sync tool now update as they change. The sync tool replaces the file with a new copy, and the viewer used to keep watching the old one until the log was reopened.
 - The tab menu is now a proper menu with submenus: Close multiple (other tabs, all to the left, all to the right, all tabs), Merge into, Split into separate tabs, Copy path and Show in Explorer. Files in a tab have Copy path and Show in Explorer too.
 - `Ctrl+Shift+W` closes every tab.
+- The version is shown at the end of the status bar.
+- The Open dialog starts in the folder of the log being looked at, instead of wherever the app was started from.
 - The "Open files" pane is now "Files in this tab", and the app says "tab" throughout where it used to say "view".
 
 ## 0.1.0

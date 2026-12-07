@@ -56,6 +56,7 @@ public partial class MainWindow : Window
             }
         };
 
+        ShowVersion();
         RestorePlacement();
         RefreshRecentLists();
         RebuildFilterList();
@@ -86,6 +87,26 @@ public partial class MainWindow : Window
     }
 
     private static string AppName => "Blackglass Trace";
+
+    /// <summary>Puts the version at the end of the status bar, with the full build detail in its tooltip.</summary>
+    private void ShowVersion()
+    {
+        string full = System.Reflection.Assembly.GetExecutingAssembly()
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
+            .FirstOrDefault()?.InformationalVersion ?? string.Empty;
+        string[] parts = full.Split('+', 2);
+        if (parts[0].Length == 0)
+        {
+            return;
+        }
+
+        VersionText.Text = parts[0];
+        AutomationProperties.SetName(VersionText, $"Version {parts[0]}");
+        VersionText.ToolTip = parts.Length > 1 && parts[1].Length >= 7
+            ? $"{AppName} {parts[0]}\nBuilt from {parts[1][..7]}\ngithub.com/blackglass-software/trace"
+            : $"{AppName} {parts[0]}\ngithub.com/blackglass-software/trace";
+    }
 
     /// <summary>Opens files passed on by a later launch, and brings this window forward.</summary>
     internal void ReceiveFiles(string[] paths)
@@ -1133,11 +1154,37 @@ public partial class MainWindow : Window
     {
         (string[] Files, bool Merge)? choice = OpenLogDialog.Show(
             this,
-            _active is null ? "Merge the selected files into one tab" : "Merge into the current tab");
+            _active is null ? "Merge the selected files into one tab" : "Merge into the current tab",
+            StartFolder());
         if (choice is not null)
         {
             OpenFiles(choice.Value.Files, choice.Value.Merge);
         }
+    }
+
+    /// <summary>
+    /// Where the Open dialog starts: beside the log being looked at, or failing that beside the
+    /// most recent log that is on this computer. Network folders from the recent list are not
+    /// tried, since one that has gone away would hold the dialog up.
+    /// </summary>
+    private string? StartFolder()
+    {
+        string? current = _active?.Sources.FirstOrDefault(s => s.Error is null)?.Path;
+        if (current is not null)
+        {
+            return System.IO.Path.GetDirectoryName(current);
+        }
+
+        foreach (string recent in _settings.RecentFiles)
+        {
+            string? folder = System.IO.Path.GetDirectoryName(recent);
+            if (folder is not null && !folder.StartsWith(@"\\", StringComparison.Ordinal) && Directory.Exists(folder))
+            {
+                return folder;
+            }
+        }
+
+        return null;
     }
 
     private void OnRecentClick(object sender, RoutedEventArgs e) => RecentPopup.IsOpen = !RecentPopup.IsOpen;

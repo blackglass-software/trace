@@ -119,7 +119,10 @@
         <Border Grid.Row="4" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0">
             <Grid>
                 <Rectangle x:Name="ProgressBar" Height="2" Width="0" HorizontalAlignment="Left" VerticalAlignment="Top" Fill="{DynamicResource Accent}" Visibility="Collapsed" />
-                <TextBlock x:Name="StatusText" Margin="8,3" Foreground="{DynamicResource TextDim}" TextTrimming="CharacterEllipsis" />
+                <DockPanel>
+                    <TextBlock x:Name="VersionText" DockPanel.Dock="Right" Margin="8,3" Foreground="{DynamicResource TextDim}" Opacity="0.75" />
+                    <TextBlock x:Name="StatusText" Margin="8,3" Foreground="{DynamicResource TextDim}" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
             </Grid>
 
         </Border>
