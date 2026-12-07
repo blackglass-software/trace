@@ -153,13 +153,17 @@ internal sealed class RowList : IList, INotifyCollectionChanged, INotifyProperty
 
         if (appendOnly)
         {
-            // The one gap that was still waiting for an entry may have been given it.
-            int open = old!.OpenRow;
-            if (open >= 0 && open < oldCount && view!.Packed(open) != RowAligner.Gap)
+            // The last row of a side-by-side tab may have gained or lost its entry on this side.
+            int unsettled = old!.Unsettled;
+            if (unsettled >= 0 && unsettled < oldCount && old.Stamp != view!.Stamp)
             {
-                _cache.Remove(open);
-                CollectionChanged?.Invoke(this, new NotifyCollectionChangedEventArgs(
-                    NotifyCollectionChangedAction.Replace, GetRow(open), LogRow.Gap(open, view.Id), open));
+                _cache.Remove(unsettled, out LogRow? before);
+                LogRow now = GetRow(unsettled);
+                if (!now.Equals(before))
+                {
+                    CollectionChanged?.Invoke(this, new NotifyCollectionChangedEventArgs(
+                        NotifyCollectionChangedAction.Replace, now, before ?? LogRow.Gap(unsettled, view.Id), unsettled));
+                }
             }
 
             for (int i = oldCount; i < newCount; i++)

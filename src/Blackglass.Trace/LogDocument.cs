@@ -100,8 +100,11 @@ internal sealed class ViewMap
     /// </summary>
     public ChunkedList<long>? Order { get; init; }
 
-    /// <summary>The one row that is a gap now but may still be given an entry, or -1.</summary>
-    public int OpenRow { get; init; } = -1;
+    /// <summary>The one row that may still change without the rows after it moving, or -1.</summary>
+    public int Unsettled { get; init; } = -1;
+
+    /// <summary>Changes whenever the <see cref="Unsettled"/> row may have changed.</summary>
+    public long Stamp { get; init; }
 
     /// <summary>How many rows of <see cref="Order"/> this view uses. The list itself keeps growing.</summary>
     public int OrderCount { get; init; }
@@ -855,7 +858,8 @@ internal sealed class LogDocument : IDisposable
             OrderCount = count,
             OrderTail = [.. mine],
             Count = count + mine.Count,
-            OpenRow = aligner.OpenGapSide == side ? count - 1 : -1,
+            Unsettled = aligner.Unsettled,
+            Stamp = aligner.Stamp,
         };
     }
 
@@ -947,8 +951,8 @@ internal sealed class LogDocument : IDisposable
             summarised += source.Severities.Count;
         }
 
-        // A gap that has since been given an entry changes neither count, so that is checked too.
-        (int, int, long) state = (map.Id, map.Count, summarised + map.OpenRow);
+        // The last row of a side-by-side tab can change without either count changing.
+        (int, int, long) state = (map.Id, map.Count, summarised + map.Stamp);
         if (_stripFor[side] == state)
         {
             return _strip[side];
@@ -995,12 +999,11 @@ internal sealed class LogDocument : IDisposable
             last.Sources.Select(s => s.Error).SequenceEqual(view.Sources.Select(s => s.Error)) &&
             last.Map.Tail.AsSpan().SequenceEqual(view.Map.Tail) &&
             last.Map.OrderTail.AsSpan().SequenceEqual(view.Map.OrderTail) &&
-            last.Map.OpenRow == view.Map.OpenRow &&
+            last.Map.Stamp == view.Map.Stamp &&
             last.Shown == view.Shown &&
             (last.Right is null) == (view.Right is null) &&
             (view.Right is null || (
                 last.Right!.Map.Count == view.Right.Map.Count &&
-                last.Right.Map.OpenRow == view.Right.Map.OpenRow &&
                 last.Right.Structured == view.Right.Structured &&
                 ReferenceEquals(last.Right.Strip, view.Right.Strip) &&
                 last.Right.Map.OrderTail.AsSpan().SequenceEqual(view.Right.Map.OrderTail)));
