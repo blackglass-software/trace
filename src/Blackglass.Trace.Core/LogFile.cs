@@ -23,6 +23,7 @@ namespace Blackglass.Trace.Core;
 public sealed class LogFile : IDisposable
 {
     private const int InitialBufferSize = 1024 * 1024;
+    private const int RecheckAfterMilliseconds = 3000;
 
     private readonly Lock _refreshGate = new();
     private readonly ChunkedList<EntryPosition> _committed = new();
@@ -35,6 +36,7 @@ public sealed class LogFile : IDisposable
     private long _committedTo;
     private long _length;
     private DateTime _lastWrite;
+    private long _lastOpened;
 
     // The last few bytes that were indexed. If they are no longer where they were, the file is
     // not the one that was read before, however long it is.
@@ -107,10 +109,16 @@ public sealed class LogFile : IDisposable
 
         lock (_refreshGate)
         {
+            if (LooksUnchanged())
+            {
+                return false;
+            }
+
             SafeFileHandle handle;
             try
             {
                 handle = OpenHandle();
+                _lastOpened = Environment.TickCount64;
             }
             catch (Exception ex) when (_scanner is not null && (ex is FileNotFoundException or DirectoryNotFoundException))
             {
@@ -524,6 +532,29 @@ public sealed class LogFile : IDisposable
         _scanner = new LogEntryScanner(encoding);
         Volatile.Write(ref _decoder, new LogTextDecoder(encoding, _ansiFallback));
         Volatile.Write(ref _committedTo, preamble);
+    }
+
+    /// <summary>
+    /// Checks the file's size and time without opening it, which can never get in the way of
+    /// another program. The file is only opened when these have changed, and every few seconds
+    /// regardless, because a network share can report them a little late.
+    /// </summary>
+    private bool LooksUnchanged()
+    {
+        if (_scanner is null || !_caughtUp || Environment.TickCount64 - _lastOpened >= RecheckAfterMilliseconds)
+        {
+            return false;
+        }
+
+        try
+        {
+            var info = new FileInfo(Path);
+            return info.Exists && info.Length == _length && info.LastWriteTimeUtc == _lastWrite;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     /// <summary>True if the last bytes that were indexed are still where they were.</summary>
