@@ -107,7 +107,19 @@ public sealed class LogFile : IDisposable
 
         lock (_refreshGate)
         {
-            using SafeFileHandle handle = OpenHandle();
+            SafeFileHandle handle;
+            try
+            {
+                handle = OpenHandle();
+            }
+            catch (Exception ex) when (_scanner is not null && (ex is FileNotFoundException or DirectoryNotFoundException))
+            {
+                // The log has been moved away or deleted, as happens when logs roll over. Keep
+                // what is known and carry on watching the path for a new file.
+                return false;
+            }
+
+            using SafeFileHandle opened = handle;
             long length = RandomAccess.GetLength(handle);
             DateTime written = File.GetLastWriteTimeUtc(handle);
             if (_scanner is not null && _caughtUp && length == _length && written == _lastWrite)

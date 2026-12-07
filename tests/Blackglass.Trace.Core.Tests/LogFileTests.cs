@@ -233,19 +233,26 @@ public sealed class LogFileTests : IDisposable
     }
 
     [Fact]
-    public void Does_not_lock_the_file_against_writers_renames_or_deletion()
-
+    public void Carries_on_when_the_log_is_moved_away_and_a_new_one_starts()
     {
-        File.WriteAllText(_path, Entry("one") + "\r\n");
+        File.WriteAllText(_path, Entry("one") + "\r\n" + Entry("two") + "\r\n");
         using LogFile file = LogFile.Open(_path);
+        Assert.Equal(["one", "two"], Messages(file));
+        int generation = file.Generation;
 
-        Append(_path, Entry("two") + "\r\n");
+        // Logs roll over: the full one is renamed and a new one is started under the old name.
         string renamed = _path + ".old";
         File.Move(_path, renamed);
         try
         {
+            Assert.False(file.Refresh());
+            Assert.Equal(2, file.Count);
+            Assert.Equal("one", file.GetEntry(0).Message);
+
+            File.WriteAllText(_path, Entry("first of the new log") + "\r\n");
             Assert.True(file.Refresh());
-            Assert.Equal(["one", "two"], Messages(file));
+            Assert.Equal(["first of the new log"], Messages(file));
+            Assert.NotEqual(generation, file.Generation);
         }
         finally
         {
