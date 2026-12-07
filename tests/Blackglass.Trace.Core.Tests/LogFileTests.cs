@@ -196,6 +196,43 @@ public sealed class LogFileTests : IDisposable
     }
 
     [Fact]
+    public void Never_holds_the_file_open()
+    {
+        string content = Entry("one") + "\r\n" + Entry("two") + "\r\n";
+        File.WriteAllText(_path, content);
+        using LogFile file = LogFile.Open(_path);
+        Assert.Equal(["one", "two"], Messages(file));
+
+        // Something that insists on having the file to itself must get it.
+        using (var alone = new FileStream(_path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.Equal(content.Length, alone.Length);
+        }
+
+        // And a new copy can be put over it in one step, which Windows refuses while any
+        // program has the file open. This is how OneDrive updates a synced file.
+        string incoming = _path + ".incoming";
+        File.WriteAllText(incoming, content + Entry("three") + "\r\n");
+        File.Move(incoming, _path, overwrite: true);
+
+        Assert.True(file.Refresh());
+        Assert.Equal(["one", "two", "three"], Messages(file));
+    }
+
+    [Fact]
+    public void Shows_many_rows_from_one_read_of_the_file()
+    {
+        File.WriteAllText(_path, string.Concat(Enumerable.Range(0, 1000).Select(i => Entry($"entry {i}") + "\r\n")));
+        using LogFile file = LogFile.Open(_path);
+
+        // Every entry reads back correctly from wherever it is asked for, in any order.
+        foreach (int index in new[] { 0, 999, 500, 501, 436, 63, 64, 300, 0 })
+        {
+            Assert.Equal($"entry {index}", file.GetEntry(index).Message);
+        }
+    }
+
+    [Fact]
     public void Does_not_lock_the_file_against_writers_renames_or_deletion()
 
     {

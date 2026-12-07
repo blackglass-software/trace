@@ -219,15 +219,17 @@ internal sealed class RowList : IList, INotifyCollectionChanged, INotifyProperty
 
         (LogSource source, int entryIndex) = view.Map.Resolve(viewIndex);
         LogEntry entry;
+        bool failed = false;
         try
         {
             entry = source.File?.GetEntry(entryIndex) ?? new LogEntry { Message = string.Empty };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException or ArgumentOutOfRangeException or InvalidOperationException)
         {
-            // The file changed or went away underneath us. Show an empty row rather than fail;
-            // the next refresh will put things right.
+            // The file changed or went away underneath us. Show an empty row rather than fail,
+            // and do not remember it, so the row is read again the next time it is drawn.
             entry = new LogEntry { Message = string.Empty };
+            failed = true;
         }
 
         row = new LogRow(source, entryIndex, viewIndex, view.Map.Id, entry);
@@ -236,7 +238,11 @@ internal sealed class RowList : IList, INotifyCollectionChanged, INotifyProperty
             _cache.Clear();
         }
 
-        _cache[viewIndex] = row;
+        if (!failed)
+        {
+            _cache[viewIndex] = row;
+        }
+
         return row;
     }
 

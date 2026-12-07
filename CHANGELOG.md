@@ -4,6 +4,7 @@ All notable changes to Blackglass Trace are recorded here. Versions follow [Sema
 
 ## Unreleased
 
+- The viewer no longer keeps a log open while it is being viewed. It opens the file for the instant of each read and closes it again, so sync tools and anything else that replaces or needs sole use of the file are never refused. OneDrive used to report "This file is in use" for a log that was open in the viewer.
 - Logs kept in step by OneDrive or another sync tool now update as they change. The sync tool replaces the file with a new copy, and the viewer used to keep watching the old one until the log was reopened.
 - The tab menu is now a proper menu with submenus: Close multiple (other tabs, all to the left, all to the right, all tabs), Merge into, Split into separate tabs, Copy path and Show in Explorer. Files in a tab have Copy path and Show in Explorer too.
 - `Ctrl+Shift+W` closes every tab.
