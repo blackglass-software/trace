@@ -144,6 +144,15 @@ public sealed class LogFileTests : IDisposable
         Assert.NotEqual(generation, file.Generation);
     }
 
+    /// <summary>Puts another file in place of the log, moving the old one aside first as sync tools do.</summary>
+    private void Replace(string incoming)
+    {
+        string aside = _path + "." + Guid.NewGuid().ToString("N") + ".old";
+        File.Move(_path, aside);
+        File.Move(incoming, _path);
+        File.Delete(aside);
+    }
+
     [Fact]
     public void Follows_a_file_that_a_sync_tool_replaces_with_a_longer_copy()
     {
@@ -152,10 +161,10 @@ public sealed class LogFileTests : IDisposable
         using LogFile file = LogFile.Open(_path);
         int generation = file.Generation;
 
-        // What OneDrive does: write the new version beside the file, then put it in its place.
+        // What a sync tool does: write the new version beside the file, then put it in its place.
         string incoming = _path + ".incoming";
         File.WriteAllText(incoming, start + Entry("three") + "\r\n");
-        File.Move(incoming, _path, overwrite: true);
+        Replace(incoming);
 
         Assert.True(file.Refresh());
         Assert.Equal(["one", "two", "three"], Messages(file));
@@ -163,7 +172,7 @@ public sealed class LogFileTests : IDisposable
 
         // And again, to be sure the second replacement is followed as well as the first.
         File.WriteAllText(incoming, start + Entry("three") + "\r\n" + Entry("four") + "\r\n");
-        File.Move(incoming, _path, overwrite: true);
+        Replace(incoming);
 
         Assert.True(file.Refresh());
         Assert.Equal(["one", "two", "three", "four"], Messages(file));
@@ -179,7 +188,7 @@ public sealed class LogFileTests : IDisposable
 
         string incoming = _path + ".incoming";
         File.WriteAllText(incoming, Entry("a different log") + "\r\n" + Entry("with more") + "\r\n" + Entry("entries than before") + "\r\n");
-        File.Move(incoming, _path, overwrite: true);
+        Replace(incoming);
 
         Assert.True(file.Refresh());
         Assert.Equal(["a different log", "with more", "entries than before"], Messages(file));
