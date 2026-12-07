@@ -6,6 +6,7 @@ All notable changes to Blackglass Trace are recorded here. Versions follow [Sema
 
 - Two logs can be shown side by side in one tab. Right-click a tab and choose "Side by side with", or right-click a file in a merged tab and choose "Show on the right". With "Align by time" ticked the two sides scroll together and entries from the same moment (within a second) share a row, with a blank row wherever one log has nothing. Filters apply to both sides, and Find searches the side that was last clicked.
 - `Ctrl`+click on a log in the Recent list merges it into the current tab.
+- The window title now follows the tab's name when files are merged in or moved out of the tab that is showing.
 - Every build now installs the MSI, starts the app and removes the MSI while the app is running, and fails if anything is left behind or a restart is asked for.
 - The viewer no longer keeps a log open while it is being viewed. It opens the file for the instant of each read and closes it again, so sync tools and anything else that replaces or needs sole use of the file are never refused. OneDrive used to report "This file is in use" for a log that was open in the viewer.
 - Logs kept in step by OneDrive or another sync tool now update as they change. The sync tool replaces the file with a new copy, and the viewer used to keep watching the old one until the log was reopened.

@@ -257,6 +257,8 @@ public partial class MainWindow : Window
         RebuildTabStrip();
         if (ReferenceEquals(tab, _active))
         {
+            // The tab's name changes when files join, leave or change sides.
+            Title = $"{tab.Title} - {AppName}";
             RebuildFileList();
             ShowStatus();
         }
