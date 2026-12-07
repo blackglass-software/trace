@@ -17,7 +17,7 @@ A fast, modern log viewer for Windows, built for the people who read CMTrace-for
 - **Tabs, in one window.** Opening another log, from Explorer or anywhere else, adds a tab to the window you already have. A log that is already open is brought forward, never opened twice.
 - **Merged tabs.** Put several logs in one tab and read them as a single timeline. Tick boxes show and hide each file.
 - **Filtering that never gets in your way.** Type in the quick filter and the view updates in the background without taking focus from the box. Keep a filter with `+`, and switch each kept filter between showing and hiding its matches.
-- **Filters from what you are looking at.** Right-click an entry to show only or hide its component, show only its thread, or show from or up to its time. Three switches show or hide information, warnings and errors.
+- **Filters from what you are looking at.** Right-click an entry to show only or hide its component, show only its thread, or show everything after or before its time. Three switches show or hide information, warnings and errors.
 - **Find** steps through matches without hiding the entries around them.
 - **A severity strip** beside the scroll bar marks where the warnings and errors are. Click it to jump there.
 - **Light and dark themes,** following the Windows setting.

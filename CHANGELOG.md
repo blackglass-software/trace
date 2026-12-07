@@ -33,7 +33,7 @@ The first release.
 
 - A quick filter that updates in the background without taking focus from the box.
 - A filter list, where each kept filter can show or hide its matches.
-- Filters made from an entry: its component, its thread, or everything from or up to its time.
+- Filters made from an entry: its component, its thread, or everything after or before its time.
 - Switches to show or hide information, warnings and errors.
 - Find, which steps through matches without hiding the entries around them.
 

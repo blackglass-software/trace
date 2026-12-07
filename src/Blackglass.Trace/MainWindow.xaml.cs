@@ -315,6 +315,13 @@ public partial class MainWindow : Window
             };
             header.MouseRightButtonUp += (_, e) =>
             {
+                // The menu is about the tab that was clicked, so bring that tab forward first.
+                if (!ReferenceEquals(tab, _active))
+                {
+                    _active = tab;
+                    ShowActiveTab();
+                }
+
                 ShowTabMenu(tab);
                 e.Handled = true;
             };
@@ -698,8 +705,8 @@ public partial class MainWindow : Window
         // A time range belongs to the tab it was set in, and is not remembered.
         if (_active is LogTabView tab)
         {
-            AddTimeRow(tab, "From", tab.From, () => tab.From = null);
-            AddTimeRow(tab, "Up to", tab.To, () => tab.To = null);
+            AddTimeRow(tab, "After", tab.From, () => tab.From = null);
+            AddTimeRow(tab, "Before", tab.To, () => tab.To = null);
         }
 
         foreach (SavedFilter filter in _settings.Filters)
@@ -862,8 +869,8 @@ public partial class MainWindow : Window
         if (entry.Timestamp is DateTime time)
         {
             items.Add(new Separator());
-            items.Add(MenuEntry("Show from this time", () => SetTimeRange(tab, time, tab.To)));
-            items.Add(MenuEntry("Show up to this time", () => SetTimeRange(tab, tab.From, time)));
+            items.Add(MenuEntry("Show after this time", () => SetTimeRange(tab, time, tab.To)));
+            items.Add(MenuEntry("Show before this time", () => SetTimeRange(tab, tab.From, time)));
         }
 
         ShowMenu(items);
