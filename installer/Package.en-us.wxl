@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Package.en-us.wxl -->
+<!-- The words on the installer's last screen, in place of the toolset's own. -->
+<WixLocalization Culture="en-US" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="ExitDialogTitle" Value="{\WixUI_Font_Bigger}Setup finished successfully" Overridable="yes" />
+  <String Id="ExitDialogDescription" Value="Blackglass Trace setup has completed. Select Finish to close this window." Overridable="yes" />
+</WixLocalization>

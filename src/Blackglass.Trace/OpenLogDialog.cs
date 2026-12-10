@@ -12,6 +12,9 @@ internal static class OpenLogDialog
 {
     private const int MergeCheckBox = 1;
     private const uint SigdnFileSystemPath = 0x80058000;
+    private const uint SigdnParsingName = 0x80028000;
+    private const uint FileSystemOnly = 0x40;
+    private const uint AnyItem = 0x80;
 
     /// <summary>Returns the chosen files and whether to merge them, or null if cancelled.</summary>
     public static (string[] Files, bool Merge)? Show(Window owner, string mergeLabel, string? startFolder)
@@ -34,7 +37,10 @@ internal static class OpenLogDialog
         try
         {
             dialog.GetOptions(out uint options);
-            dialog.SetOptions(options | 0x200 /* multi-select */ | 0x1000 /* file must exist */ | 0x40 /* file system only */);
+            // "Any item" rather than "file system items only": with the stricter choice Windows
+            // tries to fetch a copy of a file it thinks is elsewhere, such as a cloud-only file
+            // seen across the network, and that can fail. All that is wanted here is the path.
+            dialog.SetOptions((options & ~FileSystemOnly) | 0x200 /* multi-select */ | 0x1000 /* file must exist */ | AnyItem);
             dialog.SetTitle("Open log files");
             FilterSpec[] filters =
             [
@@ -70,11 +76,9 @@ internal static class OpenLogDialog
             for (uint i = 0; i < count; i++)
             {
                 items.GetItemAt(i, out IShellItem item);
-                item.GetDisplayName(SigdnFileSystemPath, out IntPtr name);
-                if (name != IntPtr.Zero)
+                if (PathOf(item) is string path)
                 {
-                    files.Add(Marshal.PtrToStringUni(name)!);
-                    Marshal.FreeCoTaskMem(name);
+                    files.Add(path);
                 }
             }
 
@@ -84,6 +88,27 @@ internal static class OpenLogDialog
         {
             Marshal.FinalReleaseComObject(dialog);
         }
+    }
+
+    /// <summary>The item's path, or null for something that is not a file on a disk or a share.</summary>
+    private static string? PathOf(IShellItem item)
+    {
+        foreach (uint form in new[] { SigdnFileSystemPath, SigdnParsingName })
+        {
+            if (item.GetDisplayName(form, out IntPtr name) != 0 || name == IntPtr.Zero)
+            {
+                continue;
+            }
+
+            string? path = Marshal.PtrToStringUni(name);
+            Marshal.FreeCoTaskMem(name);
+            if (path is not null && System.IO.Path.IsPathFullyQualified(path))
+            {
+                return path;
+            }
+        }
+
+        return null;
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -229,6 +254,7 @@ internal static class OpenLogDialog
 
         void GetParent(out IShellItem parent);
 
-        void GetDisplayName(uint form, out IntPtr name);
+        [PreserveSig]
+        int GetDisplayName(uint form, out IntPtr name);
     }
 }

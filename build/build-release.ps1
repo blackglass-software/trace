@@ -35,7 +35,7 @@ if ($LASTEXITCODE) { throw 'Publish failed.' }
 
 dotnet build "$root\installer" -c Release --nologo -v q "-p:PublishDir=$publish\" @versionArgs
 if ($LASTEXITCODE) { throw 'Installer build failed.' }
-Copy-Item "$root\installer\bin\Release\BlackglassTrace-$Version-x64.msi" $release -Force
+Copy-Item "$root\installer\bin\Release\en-US\BlackglassTrace-$Version-x64.msi" $release -Force
 
 $zip = "$release\BlackglassTrace-$Version-x64-portable.zip"
 Remove-Item $zip -ErrorAction SilentlyContinue

@@ -14,7 +14,12 @@
       per-machine, so the shortcut goes in the all-users Start menu beside per-machine files.
     -->
     <SuppressIces>ICE43;ICE57</SuppressIces>
+    <Cultures>en-US</Cultures>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- The installer's screens: progress and the last screen that says it worked. -->
+    <PackageReference Include="WixToolset.UI.wixext" Version="5.0.2" />
+  </ItemGroup>
 
 </Project>

@@ -101,7 +101,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        VersionText.Text = parts[0];
+        VersionText.Text = "v" + parts[0];
         AutomationProperties.SetName(VersionText, $"Version {parts[0]}");
         VersionText.ToolTip = parts.Length > 1 && parts[1].Length >= 7
             ? $"{AppName} {parts[0]}\nBuilt from {parts[1][..7]}\ngithub.com/blackglass-software/trace"
@@ -1136,6 +1136,7 @@ public partial class MainWindow : Window
     private void OnFilterTextChanged(object sender, TextChangedEventArgs e)
     {
         FilterHint.Visibility = FilterBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ClearFilterButton.IsEnabled = FilterBox.Text.Length > 0;
         if (!_loadingFilterText)
         {
             _filterTimer.Stop();
@@ -1158,6 +1159,12 @@ public partial class MainWindow : Window
     }
 
     private void OnAddFilterClick(object sender, RoutedEventArgs e) => AddQuickFilterToList();
+
+    private void OnClearFilterClick(object sender, RoutedEventArgs e)
+    {
+        FilterBox.Clear();
+        FilterBox.Focus();
+    }
 
     /// <summary>Moves the quick filter into the list, where it stays until it is removed.</summary>
     private void AddQuickFilterToList()
@@ -1246,8 +1253,8 @@ public partial class MainWindow : Window
                 var button = new Button
                 {
                     Style = (Style)FindResource("ListButton"),
-                    Content = new TextBlock { Text = path, TextTrimming = TextTrimming.CharacterEllipsis },
-                    ToolTip = "Click to open, Ctrl+click to merge",
+                    Content = new PathText { Path = path },
+                    ToolTip = path + "\nClick to open, Ctrl+click to merge",
                 };
                 AutomationProperties.SetName(button, path);
                 button.Click += (_, _) =>

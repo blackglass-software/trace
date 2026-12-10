@@ -82,11 +82,14 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBox x:Name="FilterBox" Height="24" AutomationProperties.Name="Quick filter" TextChanged="OnFilterTextChanged" PreviewKeyDown="OnFilterKeyDown"
                              ToolTip="Show only entries containing this text (Ctrl+E)" />
                     <TextBlock x:Name="FilterHint" Text="Quick filter" Margin="7,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TextDim}" IsHitTestVisible="False" />
-                    <Button x:Name="AddFilterButton" Grid.Column="1" Style="{StaticResource FlatButton}" Content="+" Padding="8,0" Margin="4,0,0,0" Click="OnAddFilterClick"
+                    <Button x:Name="ClearFilterButton" Grid.Column="1" Style="{StaticResource FlatButton}" Content="&#x2715;" FontSize="10" Padding="8,0" Margin="4,0,0,0" Click="OnClearFilterClick" IsEnabled="False"
+                            AutomationProperties.Name="Clear quick filter" ToolTip="Clear the quick filter (Esc)" />
+                    <Button x:Name="AddFilterButton" Grid.Column="2" Style="{StaticResource FlatButton}" Content="+" Padding="8,0" Margin="4,0,0,0" Click="OnAddFilterClick"
                             AutomationProperties.Name="Add to filter list" ToolTip="Keep this filter in the list below" />
                 </Grid>
                 <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">

@@ -23,6 +23,9 @@ function Invoke-Msi([string[]]$Arguments, [string]$What) {
 Invoke-Msi @('/i', "`"$($msi.FullName)`"", '/qn', '/norestart') 'The install'
 if (-not (Test-Path $exe)) { throw "The install did not put the program at $exe." }
 if (-not (Test-Path $shortcut)) { throw 'The install did not add the Start menu shortcut.' }
+# Only the finish screen of an install run by hand may start the app.
+Start-Sleep -Seconds 3
+if (Get-Process BlackglassTrace -ErrorAction SilentlyContinue) { throw 'The silent install started the app.' }
 
 $app = Start-Process $exe -PassThru
 Start-Sleep -Seconds 5

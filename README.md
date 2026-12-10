@@ -46,7 +46,7 @@ UTF-8, UTF-16 and ANSI files are all read. Entries that span several lines, are 
 | Split a merged tab | Right-click the tab and choose "Split into separate tabs", or right-click one file under "Files in this tab" and choose "Move to its own tab". |
 | Reorder tabs | Drag them, or `Ctrl+Shift+PageUp` and `Ctrl+Shift+PageDown`. |
 | Switch and close tabs | `Ctrl+Tab`, `Ctrl+W`, or middle-click a tab. `Ctrl+Shift+W` closes every tab. |
-| Quick filter | `Ctrl+E`. `Ctrl+Enter` keeps it in the filter list. `Esc` clears it. |
+| Quick filter | `Ctrl+E`. `Ctrl+Enter` keeps it in the filter list. `Esc` or the clear button clears it. |
 | Find | `Ctrl+F`, then `Enter` or `F3` for the next match and `Shift` for the previous one. |
 | Copy entries | Select them and press `Ctrl+C`. |
 
@@ -56,7 +56,7 @@ Windows 10 or Windows 11, x64. Nothing else needs installing first: the .NET run
 
 ### MSI
 
-The installer is per-machine and has no prompts, so it suits Intune, Configuration Manager and similar tools as it is.
+The installer is per-machine and asks no questions, so it suits Intune, Configuration Manager and similar tools as it is. Run by hand, it shows its progress and then a last screen saying it worked, with a tick box to start the app. Run silently, it shows nothing and does not start the app.
 
 ```
 msiexec /i BlackglassTrace-<version>-x64.msi /qn

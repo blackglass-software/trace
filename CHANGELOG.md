@@ -4,6 +4,11 @@ All notable changes to Blackglass Trace are recorded here. Versions follow [Sema
 
 ## Unreleased
 
+- The installer now ends on a screen saying the install succeeded, with a "Start Blackglass Trace" tick box. A silent install (`/qn`, `/qb`) shows nothing and does not start the app, as before.
+- The quick filter has a button to clear it, beside the `+`.
+- A long path in the Recent list is now shortened in the middle, so the file name can always be read. Pointing at an entry shows the whole path.
+- The version in the status bar is written with a "v".
+- The Open dialog no longer asks Windows to fetch a copy of the chosen file; it only takes its path. This is aimed at cloud-only files in a synced folder on another computer, which Windows' Open dialogs can refuse with "The request is not supported".
 - Two logs can be shown side by side in one tab. Right-click a tab and choose "Side by side with", or right-click a file in a merged tab and choose "Show on the right". With "Align by time" ticked the two sides scroll together and entries from the same moment (within a second) share a row, with a blank row wherever one log has nothing. Filters apply to both sides, and Find searches the side that was last clicked.
 - `Ctrl`+click on a log in the Recent list merges it into the current tab.
 - The window title now follows the tab's name when files are merged in or moved out of the tab that is showing.
