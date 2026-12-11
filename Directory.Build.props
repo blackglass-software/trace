@@ -15,7 +15,7 @@
     <Company>Blackglass Software</Company>
     <Authors>Blackglass Software</Authors>
     <Copyright>Copyright (c) 2026 Blackglass Software</Copyright>
-    <VersionPrefix>0.1.0</VersionPrefix>
+    <VersionPrefix>1.0.0</VersionPrefix>
     <RepositoryUrl>https://github.com/blackglass-software/trace</RepositoryUrl>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
   </PropertyGroup>

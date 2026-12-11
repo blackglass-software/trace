@@ -7,8 +7,7 @@ A fast, modern log viewer for Windows, built for the people who read CMTrace-for
   <img alt="Blackglass Trace showing a log with warnings and a failed install selected" src="docs/images/trace-light.png">
 </picture>
 
-> **Status: pre-release.**
- The app works and is tested, but there is no published release yet and the builds are not yet code signed.
+> **Download** the installer or the portable zip from the [latest release](https://github.com/blackglass-software/trace/releases/latest). The files are not yet code signed, so Windows may show a SmartScreen prompt for a downloaded file: choose **More info**, then **Run anyway**. A PC with Smart App Control switched on will refuse to run it. An install through Intune or Configuration Manager is not prompted.
 
 ## What it does
 

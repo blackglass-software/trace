@@ -52,12 +52,22 @@ internal static class OpenLogDialog
 
             // Start where the user is already working. Without this Windows falls back to wherever
             // the program happened to be started from, which can be the Windows system folder.
+            Guid shellItem = typeof(IShellItem).GUID;
             if (startFolder is not null)
             {
-                Guid shellItem = typeof(IShellItem).GUID;
                 if (SHCreateItemFromParsingName(startFolder, IntPtr.Zero, ref shellItem, out IShellItem? folder) == 0 && folder is not null)
                 {
                     dialog.SetFolder(folder);
+                }
+            }
+            else
+            {
+                // Nothing to go by, as on first use: Documents, unless Windows remembers where
+                // this dialog was last used.
+                string documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+                if (documents.Length > 0 && SHCreateItemFromParsingName(documents, IntPtr.Zero, ref shellItem, out IShellItem? folder) == 0 && folder is not null)
+                {
+                    dialog.SetDefaultFolder(folder);
                 }
             }
 

@@ -35,5 +35,7 @@ foreach ($file in Get-ChildItem "$root\artifacts\release" -File | Sort-Object Na
     $section.Add("| $($file.Name) | ``$((Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant())`` |")
 }
 
-Set-Content -Path $OutFile -Value (($section -join "`n").Trim()) -Encoding UTF8
+# Written without a byte order mark, which would show as a stray character at the top of the release page.
+$full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutFile)
+[IO.File]::WriteAllText($full, ($section -join "`n").Trim(), (New-Object System.Text.UTF8Encoding($false)))
 "wrote $OutFile"

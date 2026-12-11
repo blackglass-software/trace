@@ -1,6 +1,6 @@
 name: Release
 
-# Pushing a tag such as v0.1.0 builds the release files and attaches them to a draft release.
+# Pushing a tag such as v1.0.0 builds the release files and attaches them to a draft release.
 # The draft is published by hand once it has been checked.
 on:
   push:
