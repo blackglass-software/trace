@@ -8,7 +8,7 @@ All notable changes to Blackglass Trace are recorded here. Versions follow [Sema
 - The quick filter has a button to clear it, beside the `+`.
 - A long path in the Recent list is now shortened in the middle, so the file name can always be read. Pointing at an entry shows the whole path.
 - The version in the status bar is written with a "v".
-- The Open dialog no longer asks Windows to fetch a copy of the chosen file; it only takes its path. This is aimed at cloud-only files in a synced folder on another computer, which Windows' Open dialogs can refuse with "The request is not supported".
+- The Open dialog can now open a cloud-only file in a synced folder on another computer. Windows used to try to fetch the file first and fail with "Error 0x80070032: The request is not supported"; the dialog now tells Windows that only the path is wanted.
 - Two logs can be shown side by side in one tab. Right-click a tab and choose "Side by side with", or right-click a file in a merged tab and choose "Show on the right". With "Align by time" ticked the two sides scroll together and entries from the same moment (within a second) share a row, with a blank row wherever one log has nothing. Filters apply to both sides, and Find searches the side that was last clicked.
 - `Ctrl`+click on a log in the Recent list merges it into the current tab.
 - The window title now follows the tab's name when files are merged in or moved out of the tab that is showing.

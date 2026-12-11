@@ -14,7 +14,7 @@ internal static class OpenLogDialog
     private const uint SigdnFileSystemPath = 0x80058000;
     private const uint SigdnParsingName = 0x80028000;
     private const uint FileSystemOnly = 0x40;
-    private const uint AnyItem = 0x80;
+    private const uint NoDownloadNeeded = 0x80000000;
 
     /// <summary>Returns the chosen files and whether to merge them, or null if cancelled.</summary>
     public static (string[] Files, bool Merge)? Show(Window owner, string mergeLabel, string? startFolder)
@@ -37,10 +37,11 @@ internal static class OpenLogDialog
         try
         {
             dialog.GetOptions(out uint options);
-            // "Any item" rather than "file system items only": with the stricter choice Windows
-            // tries to fetch a copy of a file it thinks is elsewhere, such as a cloud-only file
-            // seen across the network, and that can fail. All that is wanted here is the path.
-            dialog.SetOptions((options & ~FileSystemOnly) | 0x200 /* multi-select */ | 0x1000 /* file must exist */ | AnyItem);
+            // "No download needed" matters for a cloud-only file in a synced folder on another
+            // computer. Without it Windows tries to fetch the file before handing over its path,
+            // which fails across the network with "The request is not supported". All that is
+            // wanted here is the path: reading the file makes the other computer fetch it.
+            dialog.SetOptions(options | 0x200 /* multi-select */ | 0x1000 /* file must exist */ | FileSystemOnly | NoDownloadNeeded);
             dialog.SetTitle("Open log files");
             FilterSpec[] filters =
             [
