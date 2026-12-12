@@ -1,6 +1,6 @@
 # Code signing policy
 
-**Releases of Blackglass Trace are not yet code signed.** This page describes how releases are built today and will be updated when signing is in place.
+**Releases of Blackglass Trace are not code signed yet.** Signing is planned once the app has a track record to show. This page describes how releases are built today and will be updated when signing is in place.
 
 ## How releases are built
 

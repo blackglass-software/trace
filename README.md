@@ -7,7 +7,7 @@ A fast, modern log viewer for Windows, built for the people who read CMTrace-for
   <img alt="Blackglass Trace showing a log with warnings and a failed install selected" src="docs/images/trace-light.png">
 </picture>
 
-> **Download** the installer or the portable zip from the [latest release](https://github.com/blackglass-software/trace/releases/latest). The files are not yet code signed, so Windows may show a SmartScreen prompt for a downloaded file: choose **More info**, then **Run anyway**. A PC with Smart App Control switched on will refuse to run it. An install through Intune or Configuration Manager is not prompted.
+> **Download** the installer or the portable zip from the [latest release](https://github.com/blackglass-software/trace/releases/latest). The files are not code signed yet: signing is planned once the app has a track record to show. Until then, Windows may show a SmartScreen prompt for a downloaded file: choose **More info**, then **Run anyway**. A PC with Smart App Control switched on will refuse to run it. An install through Intune or Configuration Manager is not prompted.
 
 ## What it does
 
@@ -16,6 +16,12 @@ A fast, modern log viewer for Windows, built for the people who read CMTrace-for
 - **Tabs, in one window.** Opening another log, from Explorer or anywhere else, adds a tab to the window you already have. A log that is already open is brought forward, never opened twice.
 - **Merged tabs.** Put several logs in one tab and read them as a single timeline. Tick boxes show and hide each file.
 - **Side by side.** Put two logs next to each other in one tab and line them up by time: entries from the same moment sit level, and a blank row shows where one log has nothing while the other is busy. Both sides scroll together.
+
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/trace-side-by-side-dark.png">
+    <img alt="Blackglass Trace showing two logs side by side, aligned by time: a failed install selected on the left sits level with the installer's own errors on the right" src="docs/images/trace-side-by-side-light.png">
+  </picture>
+
 - **Filtering that never gets in your way.** Type in the quick filter and the view updates in the background without taking focus from the box. Keep a filter with `+`, and switch each kept filter between showing and hiding its matches.
 - **Filters from what you are looking at.** Right-click an entry to show only or hide its component, show only its thread, or show everything after or before its time. Three switches show or hide information, warnings and errors.
 - **Find** steps through matches without hiding the entries around them.
@@ -100,7 +106,7 @@ The installer is built with the WiX Toolset 5, which is restored automatically.
 
 ## Code signing policy
 
-Releases are not yet code signed. How they are built, who can approve them and the privacy statement are in the [code signing policy](docs/code-signing-policy.md).
+Releases are not code signed yet: signing is planned once the app has a track record to show. How they are built, who can approve them and the privacy statement are in the [code signing policy](docs/code-signing-policy.md).
 
 ## Licence
 
