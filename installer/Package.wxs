@@ -69,7 +69,7 @@
       program that had it. There is no wait when the app was not running.
     -->
     <SetProperty Id="WixQuietExecCmdLine"
-                 Value="&quot;[System64Folder]cmd.exe&quot; /c &quot;&quot;[System64Folder]taskkill.exe&quot; /im BlackglassTrace.exe /f &amp;&amp; for /l %i in (1,1,40) do @(&quot;[System64Folder]tasklist.exe&quot; /fi &quot;imagename eq BlackglassTrace.exe&quot; /nh | &quot;[System64Folder]find.exe&quot; /i &quot;BlackglassTrace.exe&quot; &gt;nul || exit 0)&quot;"
+                 Value="&quot;[System64Folder]cmd.exe&quot; /c &quot;cd /d &quot;[System64Folder]&quot; &amp;&amp; taskkill /im BlackglassTrace.exe /f &amp;&amp; for /l %i in (1,1,40) do @(tasklist /fi &quot;imagename eq BlackglassTrace.exe&quot; /nh | find &quot;Blackglass&quot; &gt;nul || exit 0)&quot;"
                  Before="EndRunningApp" Sequence="execute" />
     <CustomAction Id="EndRunningApp" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="immediate" Return="ignore" />
     <InstallExecuteSequence>
