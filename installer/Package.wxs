@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Package.wxs -->
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
 
   <!-- The UpgradeCode never changes: it is how a new version finds and replaces an old one. -->
   <Package Name="Blackglass Trace"
@@ -46,6 +46,32 @@
       <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999" />
     </UI>
     <UIRef Id="WixUI_Common" />
+
+    <!--
+      Trace may be open when a new version or a removal arrives. It is asked to close, and ended
+      if it does not, so the open copy is never left running the old version and its files are
+      never left waiting for a restart of the PC. It is a viewer and holds nothing that needs saving.
+    -->
+    <util:CloseApplication Id="CloseTrace" Target="BlackglassTrace.exe" CloseMessage="yes"
+                           RebootPrompt="no" TerminateProcess="0" Timeout="3" />
+
+    <!--
+      Windows Installer looks for files in use before the step above runs, and when run by hand it
+      stops to ask whether to close the app. Ending the app first means it finds nothing and asks
+      nothing. This runs as whoever started the installer; if that is not enough to end the app,
+      the step above still does it.
+
+      Windows needs a moment to let go of an ended program's file. Without the wait, the check
+      still finds it, and on a PC where Restart Manager is switched off by policy that check
+      can take over a minute. There is no wait when the app was not running.
+    -->
+    <SetProperty Id="WixQuietExecCmdLine"
+                 Value="&quot;[System64Folder]cmd.exe&quot; /c &quot;&quot;[System64Folder]taskkill.exe&quot; /im BlackglassTrace.exe /f &amp;&amp; &quot;[System64Folder]waitfor.exe&quot; /t 2 BlackglassTraceEnded&quot;"
+                 Before="EndRunningApp" Sequence="execute" />
+    <CustomAction Id="EndRunningApp" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="immediate" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="EndRunningApp" Before="InstallValidate" />
+    </InstallExecuteSequence>
 
     <WixVariable Id="WixUIDialogBmp" Value="dialog.bmp" />
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Start Blackglass Trace" />

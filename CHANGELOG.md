@@ -2,6 +2,11 @@
 
 All notable changes to Blackglass Trace are recorded here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.0.1
+
+- Installing a new version, or removing Trace, while it is open no longer pauses on "Validating install". On a PC where an organisation's policy switches off Windows' Restart Manager, that pause could last over a minute. The installer now closes Trace first.
+- A silent upgrade no longer leaves an open copy of Trace running the old version, with the old files waiting for a restart of the PC to be removed.
+
 ## 1.0.0
 
 The first release.

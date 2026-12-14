@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <!-- The installer's screens: progress and the last screen that says it worked. -->
+    <PackageReference Include="WixToolset.Util.wixext" Version="5.0.2" />
     <PackageReference Include="WixToolset.UI.wixext" Version="5.0.2" />
   </ItemGroup>
 
