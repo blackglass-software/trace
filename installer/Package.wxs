@@ -61,12 +61,14 @@
       nothing. This runs as whoever started the installer; if that is not enough to end the app,
       the step above still does it.
 
-      Windows needs a moment to let go of an ended program's file. Without the wait, the check
-      still finds it, and on a PC where Restart Manager is switched off by policy that check
-      can take over a minute. There is no wait when the app was not running.
+      The wait is there because the files are not always free once the app has gone. On one PC
+      something opened the program file again from about two to three seconds after it ended.
+      If the check meets a busy file, it goes looking for the program that has it, and where
+      Restart Manager is switched off by policy that search took over 40 seconds. Five seconds
+      was enough to be past it. There is no wait when the app was not running.
     -->
     <SetProperty Id="WixQuietExecCmdLine"
-                 Value="&quot;[System64Folder]cmd.exe&quot; /c &quot;&quot;[System64Folder]taskkill.exe&quot; /im BlackglassTrace.exe /f &amp;&amp; &quot;[System64Folder]waitfor.exe&quot; /t 2 BlackglassTraceEnded&quot;"
+                 Value="&quot;[System64Folder]cmd.exe&quot; /c &quot;&quot;[System64Folder]taskkill.exe&quot; /im BlackglassTrace.exe /f &amp;&amp; &quot;[System64Folder]waitfor.exe&quot; /t 5 BlackglassTraceEnded&quot;"
                  Before="EndRunningApp" Sequence="execute" />
     <CustomAction Id="EndRunningApp" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="immediate" Return="ignore" />
     <InstallExecuteSequence>
