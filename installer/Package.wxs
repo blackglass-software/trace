@@ -61,14 +61,15 @@
       nothing. This runs as whoever started the installer; if that is not enough to end the app,
       the step above still does it.
 
-      The wait is there because the files are not always free once the app has gone. On one PC
-      something opened the program file again from about two to three seconds after it ended.
-      If the check meets a busy file, it goes looking for the program that has it, and where
-      Restart Manager is switched off by policy that search took over 40 seconds. Five seconds
-      was enough to be past it. There is no wait when the app was not running.
+      The app is ended and the step then waits only until it has gone from the list of running
+      programs, which takes a fraction of a second, so that the check and the removal of the old
+      files follow at once. A fixed wait is the wrong tool: on one PC something opened the program
+      file again from about two to three seconds after the app ended, the check met a busy file
+      and, with Restart Manager switched off by policy, spent over 40 seconds looking for the
+      program that had it. There is no wait when the app was not running.
     -->
     <SetProperty Id="WixQuietExecCmdLine"
-                 Value="&quot;[System64Folder]cmd.exe&quot; /c &quot;&quot;[System64Folder]taskkill.exe&quot; /im BlackglassTrace.exe /f &amp;&amp; &quot;[System64Folder]waitfor.exe&quot; /t 5 BlackglassTraceEnded&quot;"
+                 Value="&quot;[System64Folder]cmd.exe&quot; /c &quot;&quot;[System64Folder]taskkill.exe&quot; /im BlackglassTrace.exe /f &amp;&amp; for /l %i in (1,1,40) do @(&quot;[System64Folder]tasklist.exe&quot; /fi &quot;imagename eq BlackglassTrace.exe&quot; /nh | &quot;[System64Folder]find.exe&quot; /i &quot;BlackglassTrace.exe&quot; &gt;nul || exit 0)&quot;"
                  Before="EndRunningApp" Sequence="execute" />
     <CustomAction Id="EndRunningApp" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="immediate" Return="ignore" />
     <InstallExecuteSequence>
