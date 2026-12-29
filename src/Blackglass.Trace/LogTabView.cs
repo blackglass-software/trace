@@ -124,7 +124,7 @@ internal sealed class LogTabView : Grid
     internal event Action? SelectionChanged;
 
     /// <summary>Raised when a row is right-clicked.</summary>
-    internal event Action<LogRow>? RowMenuRequested;
+    internal event Action<LogRow?>? RowMenuRequested;
 
     /// <summary>Raised when the Align by time switch is used.</summary>
     internal event Action<bool>? AlignChanged;
@@ -222,7 +222,7 @@ internal sealed class LogTabView : Grid
 
     internal void FocusList() => _activePane.FocusList();
 
-    internal void CopySelection() => _activePane.CopySelection();
+    internal void CopySelection(bool textOnly = false) => _activePane.CopySelection(textOnly);
 
     /// <summary>Selects the next or previous row containing the text, without hiding anything.</summary>
     internal async Task<bool> FindAsync(string text, bool forward)

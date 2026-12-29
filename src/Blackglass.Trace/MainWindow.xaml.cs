@@ -472,9 +472,9 @@ public partial class MainWindow : Window
         menu.IsOpen = true;
     }
 
-    private static MenuItem MenuEntry(string text, Action run, bool enabled = true)
+    private static MenuItem MenuEntry(string text, Action run, bool enabled = true, string shortcut = "")
     {
-        var item = new MenuItem { Header = MenuText(text), IsEnabled = enabled };
+        var item = new MenuItem { Header = MenuText(text), IsEnabled = enabled, InputGestureText = shortcut };
         AutomationProperties.SetName(item, text);
         item.Click += (_, _) => run();
         return item;
@@ -909,11 +909,24 @@ public partial class MainWindow : Window
         return icon;
     }
 
-    /// <summary>Offers filters made from the row that was right-clicked.</summary>
-    private void ShowRowMenu(LogTabView tab, LogRow row)
+    /// <summary>
+    /// Offers copying, and filters made from the row that was right-clicked. With several entries
+    /// selected there is no one row to make filters from, so only copying is offered.
+    /// </summary>
+    private void ShowRowMenu(LogTabView tab, LogRow? row)
     {
+        var items = new List<Control>
+        {
+            MenuEntry("Copy", () => tab.CopySelection(), shortcut: "Ctrl+C"),
+            MenuEntry("Copy text only", () => tab.CopySelection(textOnly: true), shortcut: "Ctrl+Shift+C"),
+        };
+        if (row is null)
+        {
+            ShowMenu(items);
+            return;
+        }
+
         LogEntry entry = row.Entry;
-        var items = new List<Control> { MenuEntry("Copy", tab.CopySelection) };
         if (entry.Component.Length > 0 || entry.Thread.Length > 0)
         {
             items.Add(new Separator());

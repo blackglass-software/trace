@@ -53,7 +53,7 @@ UTF-8, UTF-16 and ANSI files are all read. Entries that span several lines, are 
 | Switch and close tabs | `Ctrl+Tab`, `Ctrl+W`, or middle-click a tab. `Ctrl+Shift+W` closes every tab. |
 | Quick filter | `Ctrl+E`. `Ctrl+Enter` keeps it in the filter list. `Esc` or the clear button clears it. |
 | Find | `Ctrl+F`, then `Enter` or `F3` for the next match and `Shift` for the previous one. |
-| Copy entries | Select them and press `Ctrl+C`. |
+| Copy entries | Select them and press `Ctrl+C` for each entry's time, component and text, or `Ctrl+Shift+C` for the text alone. Both are also on the right-click menu. |
 
 ## Installing
 

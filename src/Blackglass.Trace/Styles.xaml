@@ -357,6 +357,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <ContentPresenter ContentSource="Header" VerticalAlignment="Center" RecognizesAccessKey="False" />
+                            <TextBlock Grid.Column="1" Text="{TemplateBinding InputGestureText}" Foreground="{DynamicResource TextDim}" Margin="24,0,0,0" VerticalAlignment="Center" />
                             <Path x:Name="Arrow" Grid.Column="1" Data="M0,0 L4,3.5 L0,7 Z" Fill="{DynamicResource TextDim}" Margin="18,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" />
                             <Popup x:Name="PART_Popup" Placement="Right" HorizontalOffset="6" VerticalOffset="-4" Focusable="False" AllowsTransparency="True" PopupAnimation="None"
                                    IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}">

@@ -55,7 +55,8 @@ public partial class LogPane : UserControl
     internal event Action? SelectionChanged;
 
     /// <summary>Raised when a row is right-clicked.</summary>
-    internal event Action<LogRow>? RowMenuRequested;
+    /// <summary>Raised with the entry that was right-clicked, or with nothing when several are selected.</summary>
+    internal event Action<LogRow?>? RowMenuRequested;
 
     /// <summary>Raised when the pane is clicked or given the keyboard.</summary>
     internal event Action? Activated;
@@ -151,7 +152,8 @@ public partial class LogPane : UserControl
         }
     }
 
-    internal void CopySelection()
+    /// <summary>Copies the selected entries, one to a line: each with its time and component, or its text alone.</summary>
+    internal void CopySelection(bool textOnly = false)
     {
         if (List.SelectedItems.Count == 0 || List.SelectedItems.Count > MaxRowsToCopy)
         {
@@ -161,19 +163,26 @@ public partial class LogPane : UserControl
         var text = new StringBuilder();
         foreach (LogRow row in List.SelectedItems.OfType<LogRow>().Where(r => !r.IsGap).OrderBy(r => r.ViewIndex))
         {
-            if (row.Time.Length > 0)
+            if (!textOnly && row.Time.Length > 0)
             {
                 text.Append(row.Time).Append('\t');
             }
 
-            if (row.Component.Length > 0)
+            if (!textOnly && row.Component.Length > 0)
             {
                 text.Append(row.Component).Append('\t');
             }
 
-            text.AppendLine(row.Entry.Message);
+            text.Append(row.Entry.Message).Append("\r\n");
         }
 
+        if (text.Length == 0)
+        {
+            return;
+        }
+
+        // The line break goes between entries, not after the last one.
+        text.Length -= 2;
         if (text.Length == 0)
         {
             return;
@@ -260,6 +269,13 @@ public partial class LogPane : UserControl
 
     private void OnListKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.C && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+        {
+            CopySelection(textOnly: true);
+            e.Handled = true;
+            return;
+        }
+
         if (Keyboard.Modifiers != ModifierKeys.Control)
         {
             return;
@@ -279,11 +295,21 @@ public partial class LogPane : UserControl
 
     private void OnListRightClick(object sender, MouseButtonEventArgs e)
     {
-        // Right-clicking a row selects it first, so the menu is always about the row under the pointer.
-        if (SelectedRow is LogRow row && e.OriginalSource is DependencyObject source &&
-            ItemsControl.ContainerFromElement(List, source) is ListViewItem)
+        // Right-clicking a row outside the selection selects it first, so the menu is about the row
+        // under the pointer. Right-clicking inside a selection of several keeps them all selected.
+        if (e.OriginalSource is not DependencyObject source || ItemsControl.ContainerFromElement(List, source) is not ListViewItem)
+        {
+            return;
+        }
+
+        if (SelectedRow is LogRow row)
         {
             RowMenuRequested?.Invoke(row);
+            e.Handled = true;
+        }
+        else if (List.SelectedItems.Count > 1 && SelectedCount > 0)
+        {
+            RowMenuRequested?.Invoke(null);
             e.Handled = true;
         }
     }

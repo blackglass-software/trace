@@ -2,6 +2,13 @@
 
 All notable changes to Blackglass Trace are recorded here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.1.0
+
+- Right-clicking a selection of several entries now shows a menu, where before it showed nothing. It offers **Copy**, which is what `Ctrl+C` does.
+- New **Copy text only**, on the right-click menu and as `Ctrl+Shift+C`, for one entry or several: the text of each entry, one to a line, without its time and component.
+- The right-click menu shows the keyboard shortcut beside **Copy** and **Copy text only**.
+- Copied text no longer ends with an extra line break after the last entry.
+
 ## 1.0.1
 
 - Installing a new version, or removing Trace, while it is open no longer pauses on "Validating install". On a PC where an organisation's policy switches off Windows' Restart Manager, that pause could last over a minute. The installer now closes Trace first.
